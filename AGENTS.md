@@ -19,7 +19,7 @@ the running `wacli sync --follow`.
 | MCP tools, the confirmation gate, client setup | [docs/mcp.md](docs/mcp.md) |
 | audio, photos, videos, mpv, DRM | [docs/viewer.md](docs/viewer.md) |
 | any text people read, languages | [docs/translating.md](docs/translating.md) |
-| tests, fakes, conventions | [docs/development.md](docs/development.md) |
+| tests, fakes, conventions, releasing | [docs/development.md](docs/development.md) |
 
 ## Commands
 
@@ -61,4 +61,5 @@ stable.
 ## Do not
 
 - Commit binaries, captures of real chats, phone numbers or account data.
+- Move or delete a published tag (the Go checksum database has recorded it).
 - Rename `wacli-sync.service` without updating `internal/maint` and the docs.

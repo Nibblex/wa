@@ -86,6 +86,28 @@ always resume it. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Install
 
+Prebuilt binaries for linux/amd64 and linux/arm64 are attached to every
+[release](https://github.com/Nibblex/wa/releases):
+
+```sh
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fLO "https://github.com/Nibblex/wa/releases/latest/download/wa_linux_${arch}.tar.gz"
+curl -fLO "https://github.com/Nibblex/wa/releases/latest/download/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt
+tar -xzf "wa_linux_${arch}.tar.gz"
+install -Dm755 "wa_linux_${arch}/wa" ~/.local/bin/wa
+```
+
+The archives also carry the README, the license and the systemd unit. Each
+one has a build provenance attestation, so you can check that it was built
+from this repository by its release workflow:
+
+```sh
+gh attestation verify "wa_linux_${arch}.tar.gz" -R Nibblex/wa
+```
+
+With Go 1.26 or newer:
+
 ```sh
 go install github.com/Nibblex/wa/cmd/wa@latest
 ```

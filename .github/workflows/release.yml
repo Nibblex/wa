@@ -1,0 +1,94 @@
+name: Release
+
+# Builds wa for linux/amd64 and linux/arm64 and publishes a GitHub release
+# with the archives, their checksums and build provenance attestations.
+# Runs when a v* tag is pushed; run it by hand to (re)build an existing tag.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish (for example v0.1.0)
+        required: true
+
+permissions:
+  contents: write     # create the release and upload assets
+  id-token: write     # sign the provenance attestation
+  attestations: write # store it
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0 # the default branch too, for older tags without a CHANGELOG
+
+      - name: Changelog
+        run: |
+          # Tags older than CHANGELOG.md take it from the default branch. Kept
+          # outside the work tree so the build stays clean.
+          if [ -f CHANGELOG.md ]; then
+            cp CHANGELOG.md "${RUNNER_TEMP}/CHANGELOG.md"
+          else
+            git show "origin/${{ github.event.repository.default_branch }}:CHANGELOG.md" > "${RUNNER_TEMP}/CHANGELOG.md"
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build
+        run: |
+          version="${TAG#v}"
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            name="wa_linux_${arch}"
+            mkdir -p "dist/${name}/contrib"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath \
+              -ldflags "-s -w -X main.version=${version}" -o "dist/${name}/wa" ./cmd/wa
+            cp README.md LICENSE "${RUNNER_TEMP}/CHANGELOG.md" "dist/${name}/"
+            cp contrib/wacli-sync.service "dist/${name}/contrib/"
+            tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          done
+          (cd dist && sha256sum *.tar.gz > checksums.txt && cat checksums.txt)
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Release notes
+        run: |
+          # The CHANGELOG section of this version, without its heading.
+          version="${TAG#v}"
+          awk -v v="${version}" '
+            /^## / { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            found' "${RUNNER_TEMP}/CHANGELOG.md" > "${RUNNER_TEMP}/notes.md"
+          test -s "${RUNNER_TEMP}/notes.md" || { echo "CHANGELOG.md has no section for ${version}"; exit 1; }
+          cat "${RUNNER_TEMP}/notes.md"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.tar.gz dist/checksums.txt --clobber --repo "${{ github.repository }}"
+            gh release edit "${TAG}" --notes-file "${RUNNER_TEMP}/notes.md" --repo "${{ github.repository }}"
+          else
+            gh release create "${TAG}" dist/*.tar.gz dist/checksums.txt --verify-tag \
+              --title "wa ${TAG#v}" --notes-file "${RUNNER_TEMP}/notes.md" --repo "${{ github.repository }}"
+          fi

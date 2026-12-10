@@ -49,6 +49,26 @@ mpv and the audio player. A small script that serves `chats list`,
 `tmux` session and capture the screen with `tmux capture-pane -p`. The
 screenshot in the README was made that way.
 
+## Releasing
+
+1. Add a `## [X.Y.Z] - YYYY-MM-DD` section to [CHANGELOG.md](../CHANGELOG.md)
+   and its link at the bottom, and set `version` in `cmd/wa/main.go`.
+2. Commit, then tag and push:
+
+   ```sh
+   git tag -a vX.Y.Z -m "wa X.Y.Z"
+   git push origin main vX.Y.Z
+   ```
+
+The [release workflow](../.github/workflows/release.yml) runs the checks,
+builds `wa_linux_amd64.tar.gz` and `wa_linux_arm64.tar.gz` with the version
+stamped in, writes `checksums.txt`, attests their provenance and publishes the
+release with the CHANGELOG section as notes. To rebuild an existing tag, run
+the workflow by hand with that tag.
+
+Never move or delete a published tag: the Go module proxy and checksum
+database have already recorded it.
+
 ## Conventions
 
 - Code, comments, identifiers, errors and anything a model or script reads
