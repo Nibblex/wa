@@ -64,7 +64,11 @@ The [release workflow](../.github/workflows/release.yml) runs the checks,
 builds `wa_linux_amd64.tar.gz` and `wa_linux_arm64.tar.gz` with the version
 stamped in, writes `checksums.txt`, attests their provenance and publishes the
 release with the CHANGELOG section as notes. To rebuild an existing tag, run
-the workflow by hand with that tag.
+the workflow by hand with that tag; the binaries then come from the tag's
+source, but the provenance attestation names the branch and commit the
+workflow ran from (v0.1.0 was published this way: built from `e9625d2`,
+attested as `main` at `e810617`). Releases made by pushing a tag record the
+tag itself.
 
 Never move or delete a published tag: the Go module proxy and checksum
 database have already recorded it.
