@@ -1,0 +1,33 @@
+# systemd user unit that keeps the single WhatsApp session of wacli online.
+# wa reads wacli's local mirror and hands every send over to this process, so
+# the TUI and the MCP server count as one linked device.
+#
+#   install -Dm644 contrib/wacli-sync.service ~/.config/systemd/user/wacli-sync.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wacli-sync
+#   sudo loginctl enable-linger "$USER"   # keep it running without a login session
+#
+# wa pauses and restarts this unit (systemctl --user stop/start) around the few
+# operations wacli only performs while holding its store lock, so keep the name.
+# Adjust the wacli path below if it is not /usr/local/bin/wacli.
+
+[Unit]
+Description=wacli sync --follow (the WhatsApp session wa tui and wa mcp share)
+Documentation=https://github.com/Nibblex/wa https://wacli.sh
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Not linked yet, or logged out from the phone: skip instead of restarting in
+# a loop. After "wacli auth", run: systemctl --user start wacli-sync
+ExecCondition=/bin/sh -c '/usr/local/bin/wacli --read-only --json auth status | grep -q "\\"authenticated\\":true"'
+ExecStart=/usr/local/bin/wacli sync --follow --max-reconnect 0
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,61 @@
+# Development
+
+## Build and test
+
+```sh
+go build ./...
+go vet ./...
+go test ./...
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~/.local/bin/wa ./cmd/wa
+```
+
+Go 1.26 or newer; no cgo. CI runs `gofmt`, `go vet` and the tests on Go 1.26
+and the latest stable release, and builds for linux/amd64 and linux/arm64
+([.github/workflows/ci.yml](../.github/workflows/ci.yml)).
+
+The race detector needs a 48-bit virtual address space; on some arm64
+kernels (39-bit VMA) `go test -race` aborts before running anything.
+
+## What the tests cover
+
+No test needs WhatsApp, wacli, mpv or systemd. They use small fake programs
+written to a temporary directory:
+
+- **`internal/mcpserver`**: a fake `wacli` shell script logs every invocation
+  and answers like wacli. MCP clients from the Go SDK, connected in memory,
+  exercise the tools on three protocol versions: refusals (decline, cancel,
+  unticked, no elicitation), the exact arguments of an accepted send,
+  ambiguous recipients, file guards (hidden directories, symlinks, paths
+  outside home), forged, altered and replayed confirmations, and the dialog
+  in every language.
+- **`internal/maint`**: fake `wacli` and `systemctl` share a state file, so
+  the store lock is held exactly while the unit is "active". Covers pause,
+  run and resume; refusing a lock held by another process; no pause without a
+  daemon; a failed resume; batch operations in one pause.
+- **`internal/tui`**: rendering helpers, the footer and help in several
+  languages, confirmation keys per language, the viewer's display detection
+  against a fake sysfs, and a scan that fails if a literal sentence reaches
+  the screen without `tr`.
+- **`internal/i18n`**: language detection and every catalog (see
+  [translating.md](translating.md)).
+- **`internal/wacli`**: parsing helpers and error decoding.
+
+## Trying the TUI without WhatsApp
+
+`WA_WACLI_BIN` points wa at any program that answers like wacli, and
+`WA_SYSTEMCTL`, `WA_VIEWER` and `WA_PLAYER` replace systemctl, the viewer's
+mpv and the audio player. A small script that serves `chats list`,
+`messages list` and `doctor` from JSON files is enough to drive the TUI in a
+`tmux` session and capture the screen with `tmux capture-pane -p`. The
+screenshot in the README was made that way.
+
+## Conventions
+
+- Code, comments, identifiers, errors and anything a model or script reads
+  are in English. Text people read goes through `tr` (TUI), `h.tr` (MCP
+  dialog) or `i18n.Mark` (tables), and every catalog must cover it.
+- `internal/wacli` is the only package that runs wacli. Reads use
+  `--read-only`; nothing writes `wacli.db` directly.
+- New operations that need wacli's store lock go through `internal/maint`,
+  never by stopping the service from the TUI process.
+- Keep the invariants in [ARCHITECTURE.md](../ARCHITECTURE.md#invariants).

@@ -1,0 +1,273 @@
+# wa
+
+**WhatsApp in the terminal: a keyboard-first TUI and an MCP server that share
+one linked device.**
+
+`wa` reads and sends your WhatsApp messages from a Linux terminal, and lets AI
+agents (OpenCode, Goose and any other MCP client) read them too, and send only
+after you confirm. It sits on top of [wacli](https://github.com/openclaw/wacli),
+which owns the single WhatsApp session, so the terminal interface and the MCP
+server together use **one** of your four linked-device slots.
+
+```text
+wa · WhatsApp                                                           ● sync running · 4 chats
+▪ Alice Moreau                2 │Alice Moreau  15550100001@s.whatsapp.net
+  Family                        │────────────────────────── yesterday ──────────────────────────
+  Book club                     │Alice Moreau 15:01
+  Bob                           │  Are we still on for Saturday?
+                                │me 15:03
+                                │  Yes! 10 am at the market.
+                                │
+                                │──────────────────────────── today ────────────────────────────
+                                │Alice Moreau 14:40
+                                │  [photo]
+                                │  Look what I found at the bookshop
+                                │  [audio]
+                                │  │ me: Yes! 10 am at the market.
+                                │  Call me when you get this
+  enter to write to Alice Moreau
+enter write · m messages · / filter · space mark · q quit · ? help
+```
+
+> `wa` is an unofficial client. It is not affiliated with WhatsApp or Meta,
+> and using unofficial clients can get an account restricted. See
+> [Limitations](#limitations).
+
+## Why wa
+
+- **One linked device for everything.** A linked device is one stateful
+  connection, so two programs cannot share it. wa never opens a WhatsApp
+  session: `wacli sync --follow` owns it, wa reads wacli's local mirror and
+  hands every send over to that process.
+- **Keyboard first.** Chat list with filter, history grouped by day, a draft
+  per chat, archiving, deleting messages for you, leaving groups, batch
+  actions over marked chats. `?` lists every key.
+- **Voice notes, photos and videos** without a desktop: audio plays with mpv
+  in the background; pictures and video show full screen through DRM/KMS on
+  a bare Linux console, or in a window under X11/Wayland.
+- **Agents can read, but only you can send.** Reading tools need no
+  confirmation. `send_message` and `send_file` always ask you through an MCP
+  confirmation dialog showing the exact recipient and content, and the server
+  itself refuses to send without your tick, whatever the model does.
+- **Seven interface languages**: English, Spanish (neutral and Rioplatense),
+  Portuguese (Brazil), French, German and Italian.
+- **Light.** One static Go binary (no cgo), plus wacli. No Node, no Docker, no
+  daemon of its own.
+
+## How it works
+
+```text
+          ┌──────────────┐  wacli --read-only --json    ┌─────────────────────────┐
+ you ───▶ │ wa tui       │ ───────────────────────────▶ │ wacli.db (local mirror) │
+          └──────────────┘                              └────────────▲────────────┘
+                 │  sends, archive                                   │ writes
+                 ▼                                                   │
+          ┌──────────────┐     local socket       ┌──────────────────┴───────┐
+ agent ─▶ │ wa mcp       │ ─────────────────────▶ │ wacli sync --follow      │ ◀──▶ WhatsApp
+          └──────────────┘  (wacli send …)        │ the single linked device │
+                                                  └──────────────────────────┘
+```
+
+Reads run `wacli --read-only` against the mirror. Sends and archiving are
+delegated by wacli to the running sync process. The few operations wacli only
+performs while holding its store lock (delete for me, leave a group, drop a
+chat's local copy) make wa pause the sync service for a second or two and
+always resume it. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+
+## Requirements
+
+- Linux with a systemd user session (for the sync service).
+- [wacli](https://github.com/openclaw/wacli) **0.28.0 or newer** on `PATH`
+  (tested with 0.28.0). Its release binaries are the easiest install; see
+  [wacli's install guide](https://github.com/openclaw/wacli/blob/main/docs/install.md).
+- Go **1.26 or newer** to build wa (no C toolchain needed).
+- Optional: [mpv](https://mpv.io) for voice notes, photos and videos, and
+  `ffprobe` (from FFmpeg) to show audio lengths.
+
+## Install
+
+```sh
+go install github.com/Nibblex/wa/cmd/wa@latest
+```
+
+or from a clone:
+
+```sh
+git clone https://github.com/Nibblex/wa.git
+cd wa
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~/.local/bin/wa ./cmd/wa
+```
+
+## Getting started
+
+**1. Link WhatsApp once**, with wacli:
+
+```sh
+wacli auth                           # scan the QR code with your phone
+wacli auth --phone "+1 555 010 0001" # or pair with an 8-character code instead
+```
+
+With `--phone`, open WhatsApp on the phone → *Linked devices* → *Link a
+device* → *Link with phone number instead*, and type the code wacli prints.
+The first sync brings roughly the last three months of history; see
+`wacli auth --help` for `--full-history`.
+
+**2. Keep the session online** with the user unit in
+[contrib/wacli-sync.service](contrib/wacli-sync.service):
+
+```sh
+install -Dm644 contrib/wacli-sync.service ~/.config/systemd/user/wacli-sync.service
+systemctl --user daemon-reload
+systemctl --user enable --now wacli-sync
+sudo loginctl enable-linger "$USER"  # keep it running without a login session
+```
+
+Edit the `wacli` path in the unit if it is not `/usr/local/bin/wacli`. wa
+expects the unit to be called `wacli-sync.service`.
+
+**3. Run wa**:
+
+```sh
+wa              # the terminal interface
+wa status       # link, daemon and mirror state as JSON
+```
+
+The header shows **● sync running** when the daemon owns the session.
+
+## The terminal interface
+
+Press `?` in the chat list or in message mode for the full list of keys.
+The essentials:
+
+| Where | Key | Does |
+|---|---|---|
+| Chat list | `↑↓` `j` `k`, `g` `G` | move, first / last |
+| | `enter` | write in the selected chat (`esc` goes back) |
+| | `/` | filter chats by name or number |
+| | `space` | mark chats for a batch action |
+| | `a` / `A` | archive (unarchive in the archived view) / show archived chats |
+| | `D` | delete the local copy of the marked or selected chats |
+| | `L` | leave the marked or selected groups |
+| | `m` | message mode |
+| | `p`, `q` | stop the audio, quit |
+| Message mode | `↑↓` `j` `k` | choose a message |
+| | `enter` | play a voice note, or view a photo, video, GIF or sticker |
+| | `space`, `d` | mark messages, delete the marked (or current) one for you |
+| Viewing | `space`, `←→` `↑↓`, `esc` | pause, seek 5 s / 30 s, close |
+| Anywhere | `PgUp` `PgDn`, `ctrl+c` | scroll the history, quit |
+
+**What reaches your phone.** Archiving and *delete for me* are real WhatsApp
+actions and sync to all your devices. Leaving a group is visible to its
+members. `D` only drops wa's local copy: the chat stays on your phone and
+comes back with its next message, because wacli cannot delete chats from
+WhatsApp. Every destructive action asks first (`y`/`N`; in Spanish `s`/`N`),
+and leaving groups offers a variant that also drops the local copy.
+
+**Pictures and video** use mpv: full screen through DRM/KMS on a Linux
+console without X11 or Wayland, or a full-screen window when a display server
+is running. See [docs/viewer.md](docs/viewer.md) for how the display is
+chosen and how to override it.
+
+**Older media.** WhatsApp's servers keep media for about two weeks. wa then
+asks your phone to upload it again, but since late September 2026 those
+re-uploads fail for every client, WhatsApp Web included
+([wacli#462](https://github.com/openclaw/wacli/issues/462)); wa tells you to
+open it on the phone.
+
+## The MCP server
+
+`wa mcp` speaks MCP over stdio.
+
+| Tool | Does | Confirmation |
+|---|---|---|
+| `status` | link and sync state, mirror size, whether the client can confirm sends | no |
+| `list_chats` | chats, pinned first then most recent | no |
+| `list_messages` | latest messages of one chat, oldest first | no |
+| `search_messages` | full-text search over every synced message | no |
+| `search_contacts` | contacts by name, alias, number or JID | no |
+| `download_media` | save one message's media under `~/.local/share/wa/media` | no |
+| `send_message` | send a text | **always** |
+| `send_file` | send a file from your home directory or `/tmp` | **always** |
+
+Register it with your client, for example in OpenCode 2.x's `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "whatsapp": {
+        "type": "local",
+        "command": ["wa", "mcp"],
+        "environment": { "WA_LANG": "en" }
+      }
+    }
+  }
+}
+```
+
+The client must support MCP elicitation, which is how the confirmation dialog
+reaches you; without it, wa refuses every send. Everything the model reads
+from WhatsApp is marked as untrusted data. [docs/mcp.md](docs/mcp.md) covers
+Goose and other clients, permissions, the confirmation protocol and the
+security model.
+
+## Languages
+
+The TUI and the MCP confirmation dialog speak English, Spanish (`es`,
+neutral; `es-AR`, Rioplatense with voseo), Portuguese (`pt`, Brazil), French
+(`fr`), German (`de`) and Italian (`it`). wa picks the first of:
+
+1. `--lang CODE` (`wa --lang de`, `wa mcp --lang fr`),
+2. `$WA_LANG`,
+3. the locale: `$LC_ALL`, `$LC_MESSAGES`, `$LANG` (`es_AR` and `es_UY` choose
+   Rioplatense Spanish),
+4. English.
+
+Everything a model or a script reads (tool descriptions, results, errors,
+`wa help`) stays in English. To add or improve a language, see
+[docs/translating.md](docs/translating.md).
+
+## Configuration
+
+wa has no configuration file; a few environment variables cover the rest.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WA_LANG` | from the locale | interface language (see above) |
+| `WA_WACLI_BIN` | `wacli` from `PATH` | the wacli binary |
+| `WACLI_STORE_DIR` | `$XDG_STATE_HOME/wacli` or `~/.local/state/wacli` | wacli's store, if you moved it |
+| `WA_MPV_ARGS` | detected | mpv flags that decide where pictures and video show |
+| `WA_PLAYER` | `mpv`, else `ffplay` | command that plays voice notes |
+
+Files wa writes: downloaded media in `~/.cache/wa/media` (shared by audio
+and the viewer; files older than 30 days or beyond 500 MB are pruned),
+`download_media` output in `~/.local/share/wa/media`, and mpv control sockets
+in `$XDG_RUNTIME_DIR`. wa never writes to wacli's database itself.
+
+## Limitations
+
+- **Unofficial client.** wacli speaks WhatsApp Web's protocol through
+  [whatsmeow](https://github.com/tulir/whatsmeow). WhatsApp may restrict
+  accounts that use unofficial clients.
+- **No deleting whole chats from WhatsApp**: wacli does not support it yet, so
+  `D` only drops the local copy.
+- **Short sync pauses.** Delete for me, leaving groups and dropping local
+  copies stop the sync service for a second or two (wacli needs its store
+  lock for them), then start it again.
+- **Media older than about two weeks** usually cannot be downloaded (see
+  above).
+- **One account**: wa uses wacli's default store.
+- **Linux only**, and the image viewer needs mpv.
+- New messages appear by polling the mirror (every 1.5 s, at the cost of a
+  `stat`); there are no typing indicators or read receipts.
+
+## Contributing
+
+Start with [ARCHITECTURE.md](ARCHITECTURE.md) and
+[docs/development.md](docs/development.md). Translations:
+[docs/translating.md](docs/translating.md). AI coding agents: read
+[AGENTS.md](AGENTS.md).
+
+## License
+
+[GPL-3.0-or-later](LICENSE).
