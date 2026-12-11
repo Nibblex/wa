@@ -51,8 +51,9 @@ enter write · m messages · / filter · space mark · q quit · ? help
   itself refuses to send without your tick, whatever the model does.
 - **Seven interface languages**: English, Spanish (neutral and Rioplatense),
   Portuguese (Brazil), French, German and Italian.
-- **Light.** One static Go binary (no cgo), plus wacli. No Node, no Docker, no
-  daemon of its own.
+- **Any init system, or none.** `wa sync` keeps wacli's session online and
+  can run under systemd, OpenRC, runit, s6, dinit or a plain terminal.
+- **Light.** One static Go binary (no cgo), plus wacli. No Node, no Docker.
 
 ## How it works
 
@@ -65,18 +66,23 @@ enter write · m messages · / filter · space mark · q quit · ? help
           ┌──────────────┐     local socket       ┌──────────────────┴───────┐
  agent ─▶ │ wa mcp       │ ─────────────────────▶ │ wacli sync --follow      │ ◀──▶ WhatsApp
           └──────────────┘  (wacli send …)        │ the single linked device │
+                                                  └──────────────────▲───────┘
+                                                                     │ runs, restarts, pauses
+                                                  ┌──────────────────┴───────┐
+                                                  │ wa sync (under any init) │
                                                   └──────────────────────────┘
 ```
 
 Reads run `wacli --read-only` against the mirror. Sends and archiving are
-delegated by wacli to the running sync process. The few operations wacli only
-performs while holding its store lock (delete for me, leave a group, drop a
-chat's local copy) make wa pause the sync service for a second or two and
-always resume it. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+delegated by wacli to the running sync process, which `wa sync` keeps alive.
+The few operations wacli only performs while holding its store lock (delete
+for me, leave a group, drop a chat's local copy) make wa ask `wa sync` for a
+pause of a second or two; the pause ends when wa is done, or by itself if wa
+dies. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Requirements
 
-- Linux with a systemd user session (for the sync service).
+- Linux. Any init system, or none, can keep `wa sync` running.
 - [wacli](https://github.com/openclaw/wacli) **0.28.0 or newer** on `PATH`
   (tested with 0.28.0). Its release binaries are the easiest install; see
   [wacli's install guide](https://github.com/openclaw/wacli/blob/main/docs/install.md).
@@ -98,7 +104,8 @@ tar -xzf "wa_linux_${arch}.tar.gz"
 install -Dm755 "wa_linux_${arch}/wa" ~/.local/bin/wa
 ```
 
-The archives also carry the README, the license and the systemd unit. Each
+The archives also carry the README, the license and the service files for
+each init system ([contrib/](contrib/)). Each
 one has a build provenance attestation, so you can check that it was built
 from this repository by its release workflow:
 
@@ -134,18 +141,19 @@ device* → *Link with phone number instead*, and type the code wacli prints.
 The first sync brings roughly the last three months of history; see
 `wacli auth --help` for `--full-history`.
 
-**2. Keep the session online** with the user unit in
-[contrib/wacli-sync.service](contrib/wacli-sync.service):
+**2. Keep the session online** with `wa sync`, which runs
+`wacli sync --follow`, restarts it, and pauses it when wa needs to. Run it as
+your user under your init system; [contrib/](contrib/) has ready files and
+instructions for systemd, OpenRC, runit, s6 and dinit. With systemd:
 
 ```sh
-install -Dm644 contrib/wacli-sync.service ~/.config/systemd/user/wacli-sync.service
+install -Dm644 contrib/systemd/wa-sync.service ~/.config/systemd/user/wa-sync.service
 systemctl --user daemon-reload
-systemctl --user enable --now wacli-sync
+systemctl --user enable --now wa-sync
 sudo loginctl enable-linger "$USER"  # keep it running without a login session
 ```
 
-Edit the `wacli` path in the unit if it is not `/usr/local/bin/wacli`. wa
-expects the unit to be called `wacli-sync.service`.
+Without an init system, keep it in a terminal: `tmux new -d -s wa-sync wa sync`.
 
 **3. Run wa**:
 
@@ -258,13 +266,15 @@ wa has no configuration file; a few environment variables cover the rest.
 | `WA_LANG` | from the locale | interface language (see above) |
 | `WA_WACLI_BIN` | `wacli` from `PATH` | the wacli binary |
 | `WACLI_STORE_DIR` | `$XDG_STATE_HOME/wacli` or `~/.local/state/wacli` | wacli's store, if you moved it |
+| `WA_SYNC_SOCKET` | `$XDG_STATE_HOME/wa/sync.sock` or `~/.local/state/wa/sync.sock` | control socket of `wa sync` |
 | `WA_MPV_ARGS` | detected | mpv flags that decide where pictures and video show |
 | `WA_PLAYER` | `mpv`, else `ffplay` | command that plays voice notes |
 
 Files wa writes: downloaded media in `~/.cache/wa/media` (shared by audio
 and the viewer; files older than 30 days or beyond 500 MB are pruned),
-`download_media` output in `~/.local/share/wa/media`, and mpv control sockets
-in `$XDG_RUNTIME_DIR`. wa never writes to wacli's database itself.
+`download_media` output in `~/.local/share/wa/media`, the `wa sync` control
+socket in `~/.local/state/wa`, and mpv control sockets in `$XDG_RUNTIME_DIR`.
+wa never writes to wacli's database itself.
 
 ## Limitations
 
@@ -274,8 +284,9 @@ in `$XDG_RUNTIME_DIR`. wa never writes to wacli's database itself.
 - **No deleting whole chats from WhatsApp**: wacli does not support it yet, so
   `D` only drops the local copy.
 - **Short sync pauses.** Delete for me, leaving groups and dropping local
-  copies stop the sync service for a second or two (wacli needs its store
-  lock for them), then start it again.
+  copies stop wacli's sync for a second or two (wacli needs its store lock
+  for them), so they need `wa sync`: with a `wacli sync` started any other
+  way, wa refuses them.
 - **Media older than about two weeks** usually cannot be downloaded (see
   above).
 - **One account**: wa uses wacli's default store.

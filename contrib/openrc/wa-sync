@@ -1,0 +1,36 @@
+#!/sbin/openrc-run
+# OpenRC service for wa sync, run as one user.
+#
+#   install -Dm755 wa-sync /etc/init.d/wa-sync
+#   echo 'WA_SYNC_USER=alice' > /etc/conf.d/wa-sync
+#   rc-update add wa-sync default
+#   rc-service wa-sync start
+#
+# wa sync keeps "wacli sync --follow" online and pauses it when wa needs
+# wacli's store lock. supervise-daemon restarts wa sync if it dies.
+
+name="wa sync"
+description="Keeps the WhatsApp session of wacli online for wa"
+
+: "${WA_SYNC_USER:?set WA_SYNC_USER in /etc/conf.d/wa-sync}"
+: "${WA_SYNC_PATH:=/usr/local/bin:/usr/bin:/bin}"
+
+command="/usr/local/bin/wa"
+command_args="sync"
+command_user="${WA_SYNC_USER}"
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=0
+output_log="/var/log/wa-sync.log"
+error_log="/var/log/wa-sync.log"
+
+depend() {
+	after net
+}
+
+start_pre() {
+	home="$(getent passwd "${WA_SYNC_USER}" | cut -d: -f6)"
+	[ -n "${home}" ] || { eerror "no such user: ${WA_SYNC_USER}"; return 1; }
+	supervise_daemon_args="--env HOME=${home} --env PATH=${WA_SYNC_PATH}"
+	checkpath --file --owner "${WA_SYNC_USER}" --mode 0640 /var/log/wa-sync.log
+}

@@ -1,0 +1,19 @@
+# dinit service for wa sync, run as one user.
+#
+#   install -Dm644 wa-sync /etc/dinit.d/wa-sync   # set run-as below first
+#   install -Dm644 wa-sync.env /etc/dinit.d/wa-sync.env
+#   dinitctl enable wa-sync
+#
+# For a per-user dinit (dinit --user), put it in ~/.config/dinit.d without
+# run-as and env-file.
+#
+# wa sync keeps "wacli sync --follow" online and pauses it when wa needs
+# wacli's store lock. dinit restarts wa sync if it dies.
+
+type = process
+command = /usr/local/bin/wa sync
+run-as = alice
+env-file = wa-sync.env
+restart = true
+smooth-recovery = true
+logfile = /var/log/wa-sync.log

@@ -2,8 +2,8 @@ package tui
 
 // Chat management: archive (synced, through the sync daemon), delete
 // messages for me (synced) and remove a chat's local copy. The last two need
-// wacli's store lock, so they run in a `wa maint` child that pauses and
-// always resumes wacli-sync (see package maint).
+// wacli's store lock, so they run in a `wa maint` child that pauses
+// `wa sync` for them (see packages maint and supervise).
 
 import (
 	"context"

@@ -62,7 +62,7 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath \
               -ldflags "-s -w -X main.version=${version}" -o "dist/${name}/wa" ./cmd/wa
             cp README.md LICENSE "${RUNNER_TEMP}/CHANGELOG.md" "dist/${name}/"
-            cp contrib/wacli-sync.service "dist/${name}/contrib/"
+            cp -r contrib/. "dist/${name}/contrib/"
             tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt && cat checksums.txt)

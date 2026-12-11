@@ -7,6 +7,7 @@ var spanishAR = catalog{
 	weekdays: spanish.weekdays,
 	months:   spanish.months,
 	messages: map[string]string{
+		"○ sync stopped · run wa sync": "○ sync detenido · ejecutá wa sync",
 		"Leave %[1]s? %[2]s leave · %[3]s leave and delete the local copy · N cancel · everyone will see you left":                               "¿Salir %[1]s? %[2]s salir · %[3]s salir y borrar la copia local · N cancelar · todos van a ver que saliste",
 		"WhatsApp no longer keeps %s and the phone did not answer; try again with the phone online":                                              "WhatsApp ya no guarda %s y el teléfono no respondió; probá de nuevo con el teléfono conectado",
 		"WhatsApp no longer keeps %s and the phone's re-upload arrives unreadable (a WhatsApp fault since late September); open it on the phone": "WhatsApp ya no guarda %s y el reenvío del teléfono llega ilegible (falla de WhatsApp desde fines de septiembre); abrilo en el teléfono",

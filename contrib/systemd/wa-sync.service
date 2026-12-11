@@ -1,0 +1,27 @@
+# systemd user unit for wa sync, which keeps "wacli sync --follow" online,
+# restarts it and pauses it when wa needs wacli's store lock.
+#
+#   install -Dm644 wa-sync.service ~/.config/systemd/user/wa-sync.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wa-sync
+#   sudo loginctl enable-linger "$USER"   # keep it running without a login session
+#
+# Adjust the paths if wa or wacli live elsewhere.
+
+[Unit]
+Description=wa sync: keeps the WhatsApp session of wacli online
+Documentation=https://github.com/Nibblex/wa
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/wa sync
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

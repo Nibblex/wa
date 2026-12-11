@@ -13,8 +13,9 @@ same session fight over it, so every "TUI plus MCP" setup built from separate
 clients costs two linked devices. wa avoids that by never connecting to
 WhatsApp at all:
 
-- `wacli sync --follow`, a systemd user service, holds the session and the
-  store lock, and mirrors everything into `wacli.db` (SQLite with FTS5).
+- `wacli sync --follow` holds the session and the store lock, and mirrors
+  everything into `wacli.db` (SQLite with FTS5). `wa sync`, run by any init
+  system or from a terminal, keeps it running.
 - wa reads that mirror by running `wacli --read-only --json …`, which takes no
   lock.
 - wa sends by running `wacli send …`. Seeing that `sync --follow` owns the
@@ -28,9 +29,11 @@ cmd/wa/                 entry point: wa [tui], wa mcp, wa status, hidden wa main
 internal/wacli/         runs wacli and decodes its JSON (the only package that execs wacli)
 internal/tui/           Bubble Tea interface: chat list, history, actions, audio, viewer
 internal/mcpserver/     MCP tools and the confirmation gate
-internal/maint/         pauses the sync service around store-lock operations
+internal/supervise/     wa sync: runs and restarts wacli sync, serves pause leases
+internal/maint/         runs store-lock operations inside a pause lease
 internal/i18n/          translations of what people read (TUI and MCP dialog)
-contrib/                systemd user unit for wacli sync --follow
+contrib/                service files for wa sync: systemd, OpenRC, runit, s6, dinit
+test/inits/             runs wa sync under each init system in containers
 ```
 
 Dependencies: the [Go MCP SDK](https://github.com/modelcontextprotocol/go-sdk),
@@ -50,7 +53,7 @@ header (linked, sync running). Each wacli read takes about 35 ms and 20 MB.
 
 ## Writing
 
-| Operation | How | Sync service |
+| Operation | How | wacli sync |
 |---|---|---|
 | send text, send file | `wacli send …`, delegated to `sync --follow` | keeps running |
 | archive, unarchive | `wacli chats archive` / `unarchive`, delegated | keeps running |
@@ -60,17 +63,52 @@ header (linked, sync running). Each wacli read takes about 35 ms and 20 MB.
 | drop a chat's local copy | `wacli chats cleanup --jid` for every identity of the chat (phone JID and LID) | paused |
 
 wacli performs the last three only while holding its store lock, which
-`sync --follow` never releases. For those the TUI spawns `wa maint`, which:
+`sync --follow` never releases. That is why wa runs the sync itself.
 
-1. refuses if the lock belongs to a process that is not
-   `wacli-sync.service` (stopping someone else's wacli is not wa's call);
-2. stops the unit, runs every queued operation with `--lock-wait`, then
-   starts the unit and waits until the daemon owns the store again;
-3. reports a JSON result the TUI turns into a note.
+### wa sync
+
+`wa sync` (package `internal/supervise`) runs `wacli sync --follow` as its
+child and:
+
+- restarts it when it exits, with a backoff from 2 s to 1 min that resets
+  after a minute of healthy running;
+- while WhatsApp is not linked, checks every 30 s instead of restarting in a
+  loop;
+- serves a control socket, `~/.local/state/wa/sync.sock` (owner-only mode,
+  and peers must be the same user), speaking one JSON request per line:
+  `status`, `pause`, `resume`;
+- stops wacli on `SIGTERM`, `SIGINT` or `SIGHUP` before exiting, and starts it
+  with `Pdeathsig`, so a killed `wa sync` never leaves a wacli holding the
+  lock;
+- refuses to start twice for the same socket.
+
+A **pause is a lease**: `pause` stops wacli and returns once its lock is free;
+wacli stays stopped while the client's connection is open and comes back on
+`resume`, when the connection closes for any reason, or after 30 minutes.
+A pause cannot outlive the process that asked for it.
+
+The socket path depends on `HOME` (or `XDG_STATE_HOME`), not on a login
+session, so a service started by any init and the TUI in a terminal find each
+other. Init systems only need to run `wa sync` as the user and restart it if
+it dies; [contrib/](contrib/) has files for systemd, OpenRC, runit, s6 and
+dinit, all exercised by `test/inits`.
+
+### Store-lock operations
+
+For those the TUI spawns `wa maint` (package `internal/maint`), which:
+
+1. does nothing special if no process holds the lock;
+2. asks `wa sync` for a pause; refuses if no `wa sync` answers, or if after
+   the pause another wacli still holds the lock (stopping someone else's
+   wacli is not wa's call);
+3. runs every queued operation with `--lock-wait`, ends the lease and waits
+   until wacli owns the store again;
+4. reports a JSON result the TUI turns into a note.
 
 `wa maint` runs in its own session (`setsid`) and ignores `SIGHUP`, `SIGINT`
-and `SIGPIPE`, so closing the terminal or the TUI in the middle never leaves
-sync stopped. Batch actions over marked chats or messages share one pause.
+and `SIGPIPE`, so closing the terminal does not cut the operations short;
+if `wa maint` dies anyway, its lease ends and wacli comes back. Batch actions
+over marked chats or messages share one pause.
 
 ## The MCP confirmation gate
 
@@ -114,8 +152,8 @@ never translated. See [docs/translating.md](docs/translating.md).
 1. wa never connects to WhatsApp and never writes `wacli.db`; all access goes
    through the wacli binary.
 2. Nothing is sent through MCP without an explicit, verified confirmation.
-3. A sync pause always ends with the service started again, whatever happens
-   to the TUI.
+3. A sync pause always ends with wacli started again: it is a lease that
+   cannot outlive the process holding it.
 4. No mpv outlives wa.
 5. Text from WhatsApp is data: the MCP marks it untrusted, and the TUI
    strips control characters and bidi overrides before drawing it.

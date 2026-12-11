@@ -1,0 +1,12 @@
+#!/bin/sh
+# runit service for wa sync, run as one user.
+#
+#   cp -r wa-sync /etc/sv/        # set WA_SYNC_USER below first
+#   ln -s /etc/sv/wa-sync /var/service/   # or /etc/service, per distribution
+#
+# wa sync keeps "wacli sync --follow" online and pauses it when wa needs
+# wacli's store lock. runsv restarts wa sync if it dies.
+WA_SYNC_USER=alice
+HOME=$(getent passwd "$WA_SYNC_USER" | cut -d: -f6)
+exec 2>&1
+exec chpst -u "$WA_SYNC_USER" env HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin wa sync

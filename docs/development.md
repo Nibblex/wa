@@ -18,8 +18,8 @@ kernels (39-bit VMA) `go test -race` aborts before running anything.
 
 ## What the tests cover
 
-No test needs WhatsApp, wacli, mpv or systemd. They use small fake programs
-written to a temporary directory:
+No Go test needs WhatsApp, wacli, mpv or an init system. They use small fake
+programs written to a temporary directory:
 
 - **`internal/mcpserver`**: a fake `wacli` shell script logs every invocation
   and answers like wacli. MCP clients from the Go SDK, connected in memory,
@@ -28,10 +28,14 @@ written to a temporary directory:
   ambiguous recipients, file guards (hidden directories, symlinks, paths
   outside home), forged, altered and replayed confirmations, and the dialog
   in every language.
-- **`internal/maint`**: fake `wacli` and `systemctl` share a state file, so
-  the store lock is held exactly while the unit is "active". Covers pause,
-  run and resume; refusing a lock held by another process; no pause without a
-  daemon; a failed resume; batch operations in one pause.
+- **`internal/supervise`**: a fake `wacli` whose `sync --follow` holds a
+  pid-file lock. Covers starting and restarting wacli, waiting while
+  unlinked, pauses as leases (released, abandoned by a dying client,
+  expired), a second pause, a second supervisor, and a clean shutdown.
+- **`internal/maint`**: the same kind of fake under a real supervisor. Covers
+  pause, run and resume; refusing a wacli that `wa sync` does not run, alone
+  or next to a supervisor; no pause without a daemon; a failed resume that
+  recovers once the cause is gone; batch operations in one pause.
 - **`internal/tui`**: rendering helpers, the footer and help in several
   languages, confirmation keys per language, the viewer's display detection
   against a fake sysfs, and a scan that fails if a literal sentence reaches
@@ -43,11 +47,31 @@ written to a temporary directory:
 ## Trying the TUI without WhatsApp
 
 `WA_WACLI_BIN` points wa at any program that answers like wacli, and
-`WA_SYSTEMCTL`, `WA_VIEWER` and `WA_PLAYER` replace systemctl, the viewer's
-mpv and the audio player. A small script that serves `chats list`,
+`WA_SYNC_SOCKET`, `WA_VIEWER` and `WA_PLAYER` replace the `wa sync` socket,
+the viewer's mpv and the audio player. A small script that serves `chats list`,
 `messages list` and `doctor` from JSON files is enough to drive the TUI in a
 `tmux` session and capture the screen with `tmux capture-pane -p`. The
 screenshot in the README was made that way.
+
+## Init systems
+
+[test/inits/run.sh](../test/inits/run.sh) runs `wa sync` under OpenRC,
+runit, s6 and dinit, each as PID 1 of an Alpine container, with the files
+from [contrib/](../contrib/) and a fake wacli
+([test/inits/fake-wacli](../test/inits/fake-wacli)). Inside each container
+[check.sh](../test/inits/check.sh) verifies that the init starts `wa sync`,
+that `wa maint` pauses, runs and resumes, that a crashed wacli and a killed
+`wa sync` come back with no leftover process, and that stopping and starting
+the service works.
+
+```sh
+test/inits/run.sh            # all four
+test/inits/run.sh dinit s6   # some
+```
+
+It needs podman or docker (`ENGINE=docker` to choose) and Go. CI runs it on
+every push. systemd is not in the matrix: the user unit is exercised on a
+real system instead.
 
 ## Releasing
 

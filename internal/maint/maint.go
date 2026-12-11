@@ -1,11 +1,14 @@
 // Package maint runs the operations wacli only performs while holding its
-// store lock (delete for me, local chat removal). The sync daemon holds that
-// lock, so maint pauses wacli-sync.service, runs the operation and always
-// resumes it.
+// store lock (delete for me, leaving groups, local chat removal). The sync
+// daemon holds that lock, so maint asks `wa sync` (package supervise) for a
+// pause, runs the operations and ends the pause. The pause is a lease held by
+// maint's connection: if maint dies, the supervisor resumes on its own. This
+// works under any init system, or none.
 //
 // The TUI does not do this itself: it spawns `wa maint` in its own session
-// (Spawn), so closing the terminal or the TUI mid-operation cannot leave sync
-// stopped. The child ignores hangups and interrupts and reports a JSON Result.
+// (Spawn), so closing the terminal or the TUI mid-operation does not cut the
+// operations short. The child ignores hangups and interrupts and reports a
+// JSON Result.
 package maint
 
 import (
@@ -22,11 +25,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Nibblex/wa/internal/supervise"
 	"github.com/Nibblex/wa/internal/wacli"
 )
-
-// Unit is the systemd user unit that runs `wacli sync --follow`.
-const Unit = "wacli-sync.service"
 
 // Operations.
 const (
@@ -71,18 +72,16 @@ type Result struct {
 
 // Runner performs requests.
 type Runner struct {
-	WA        *wacli.Client
-	Systemctl string        // "systemctl", or $WA_SYSTEMCTL in tests
-	Settle    time.Duration // how long to wait for the resumed daemon to take the lock
+	WA     *wacli.Client
+	Socket string        // control socket of `wa sync`
+	Settle time.Duration // how long to wait for the resumed daemon to take the lock
+
+	lease *supervise.Lease
 }
 
-// NewRunner uses the real systemctl.
+// NewRunner talks to the `wa sync` of this user.
 func NewRunner(wa *wacli.Client) *Runner {
-	sc := strings.TrimSpace(os.Getenv("WA_SYSTEMCTL"))
-	if sc == "" {
-		sc = "systemctl"
-	}
-	return &Runner{WA: wa, Systemctl: sc, Settle: 20 * time.Second}
+	return &Runner{WA: wa, Socket: supervise.SocketPath(), Settle: 20 * time.Second}
 }
 
 // Do validates the request, pauses sync if it is running, runs the operation
@@ -192,9 +191,9 @@ func (r *Runner) Do(ctx context.Context, req Request) (res Result) {
 	return res
 }
 
-// pause stops the sync daemon when it holds the store. It refuses when the
-// lock belongs to a process systemd does not manage, since stopping that is
-// not wa's call.
+// pause gets the store lock free when a wacli holds it. Only a wacli run by
+// `wa sync` can be paused; any other is left alone, since stopping it is not
+// wa's call.
 func (r *Runner) pause(ctx context.Context) (bool, error) {
 	st, err := r.WA.Status(ctx)
 	if err != nil {
@@ -203,19 +202,32 @@ func (r *Runner) pause(ctx context.Context) (bool, error) {
 	if !st.LockHeld {
 		return false, nil
 	}
-	if r.systemctl(ctx, "is-active", "--quiet", Unit) != nil {
-		return false, fmt.Errorf("another wacli process (pid %d) holds the store and it is not %s; close it and retry", st.LockOwnerPID, Unit)
+	lease, err := supervise.Pause(r.Socket, time.Minute)
+	if errors.Is(err, supervise.ErrNoSupervisor) {
+		return false, fmt.Errorf("the WhatsApp store is held by a wacli process (pid %d) that wa sync does not run; stop it and keep \"wa sync\" running instead", st.LockOwnerPID)
 	}
-	if err := r.systemctl(ctx, "stop", Unit); err != nil {
-		return false, fmt.Errorf("cannot pause %s: %w", Unit, err)
+	if err != nil {
+		return false, fmt.Errorf("cannot pause wa sync: %w", err)
 	}
+	// The supervisor stopped its wacli; another one may still hold the lock.
+	if st, err := r.WA.Status(ctx); err == nil && st.LockHeld {
+		_ = lease.Release()
+		return false, fmt.Errorf("the WhatsApp store is still held by a wacli process (pid %d) outside wa sync; stop it and retry", st.LockOwnerPID)
+	}
+	r.lease = lease
 	return true, nil
 }
 
-// resume starts the daemon again and waits until it owns the store.
+// resume ends the pause and waits until the supervisor's wacli owns the store
+// again. Even when this fails the lease is over: closing the connection ends
+// it, and the supervisor keeps retrying on its own.
 func (r *Runner) resume(ctx context.Context) error {
-	if err := r.systemctl(ctx, "start", Unit); err != nil {
-		return fmt.Errorf("%s did not start again: %w (run: systemctl --user start %s)", Unit, err, Unit)
+	lease := r.lease
+	r.lease = nil
+	if lease != nil {
+		if err := lease.Release(); err != nil {
+			return fmt.Errorf("wa sync did not confirm the resume (%v); it resumes on its own when this process exits", err)
+		}
 	}
 	deadline := time.Now().Add(r.Settle)
 	for {
@@ -223,23 +235,10 @@ func (r *Runner) resume(ctx context.Context) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s started but has not taken the store after %s (see journalctl --user -u %s)", Unit, r.Settle, Unit)
+			return fmt.Errorf("wa sync has not taken the store back after %s; see its log", r.Settle)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-}
-
-func (r *Runner) systemctl(ctx context.Context, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, r.Systemctl, append([]string{"--user"}, args...)...).CombinedOutput()
-	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("%w: %s", err, msg)
-		}
-		return err
-	}
-	return nil
 }
 
 // Main is the body of the hidden `wa maint` command: it reads a Request on

@@ -1,0 +1,23 @@
+#!/bin/sh
+# A stand-in for wacli used by the init system tests. It never talks to
+# WhatsApp: "sync --follow" holds a pid-file lock until SIGTERM, "doctor"
+# reports it, and "messages delete" fails while the lock is held, like
+# wacli's store lock.
+D="$HOME/.local/state/fake-wacli"
+mkdir -p "$D"
+held() { [ -f "$D/lock" ] && kill -0 "$(cat "$D/lock")" 2>/dev/null; }
+case "$*" in
+  *"auth status"*) echo '{"success":true,"data":{"authenticated":true}}' ;;
+  "sync --follow"*)
+    if held; then echo "store is locked" >&2; exit 1; fi
+    echo $$ > "$D/lock"
+    trap 'rm -f "$D/lock"; exit 0' TERM INT
+    while :; do sleep 1 & wait $!; done ;;
+  *doctor*)
+    if held; then echo "{\"success\":true,\"data\":{\"authenticated\":true,\"lock_held\":true,\"lock_owner_pid\":$(cat "$D/lock")}}"
+    else echo '{"success":true,"data":{"authenticated":true,"lock_held":false}}'; fi ;;
+  *"messages delete"*)
+    if held; then echo '{"success":false,"data":null,"error":"store is locked"}'
+    else echo "$*" >> "$D/deletes"; echo '{"success":true,"data":{"deleted_for_me":true}}'; fi ;;
+  *) echo '{"success":false,"data":null,"error":"unexpected"}' ;;
+esac

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Keeps wa sync's output in /var/log/wa-sync (svlogd rotates it).
+mkdir -p /var/log/wa-sync
+exec svlogd -tt /var/log/wa-sync

@@ -1,0 +1,12 @@
+#!/bin/sh
+# s6 service for wa sync, run as one user. Works with plain s6-svscan and,
+# with the "type" file next to it, as an s6-rc longrun.
+#
+#   cp -r wa-sync /path/to/scandir/   # set WA_SYNC_USER below first
+#
+# wa sync keeps "wacli sync --follow" online and pauses it when wa needs
+# wacli's store lock. s6-supervise restarts wa sync if it dies.
+WA_SYNC_USER=alice
+HOME=$(getent passwd "$WA_SYNC_USER" | cut -d: -f6)
+exec 2>&1
+exec s6-setuidgid "$WA_SYNC_USER" env HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin wa sync

@@ -691,7 +691,7 @@ func (m Model) renderHeader() string {
 	case st.SyncRunning():
 		right = stOK.Render(tr("● sync running"))
 	default:
-		right = stWarn.Render(tr("○ sync stopped · systemctl --user start wacli-sync"))
+		right = stWarn.Render(tr("○ sync stopped · run wa sync"))
 	}
 	switch n := archivedCount(m.chats); {
 	case m.showArchived:
@@ -783,7 +783,7 @@ func (m *Model) renderMessages() {
 	switch {
 	case m.status != nil && (!m.status.Authenticated || m.status.SessionRevoked) && len(m.chats) == 0:
 		m.vp.SetContent(stMuted.Render(lipgloss.Wrap(
-			tr("WhatsApp is not linked.\n\nIn a terminal:\n  wacli auth\n\nthen:\n  systemctl --user enable --now wacli-sync"), w, "")))
+			tr("WhatsApp is not linked.\n\nIn a terminal:\n  wacli auth\n\nthen keep it online with:\n  wa sync"), w, "")))
 		return
 	case m.selectedJID() == "":
 		m.vp.SetContent("")

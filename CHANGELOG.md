@@ -4,6 +4,51 @@ All notable changes to wa. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-10
+
+wa no longer depends on systemd: any init system, or none, can keep
+WhatsApp online.
+
+### Added
+
+- `wa sync` keeps `wacli sync --follow` running: it restarts it with a
+  backoff, waits without looping while WhatsApp is not linked, stops it
+  cleanly on `SIGTERM`/`SIGINT`/`SIGHUP`, and never leaves it running if
+  killed. Arguments after `--` go to wacli.
+- Service files and instructions for systemd, OpenRC, runit, s6 and dinit in
+  [contrib/](contrib/), and how to run it without an init system.
+- `test/inits/run.sh` runs `wa sync` under OpenRC, runit, s6 and dinit in
+  containers; CI runs it on every push.
+- `WA_SYNC_SOCKET` sets the control socket of `wa sync`.
+
+### Changed
+
+- Delete for me, leaving groups and dropping local copies pause wacli
+  through `wa sync` instead of `systemctl --user stop/start`. The pause is a
+  lease: it ends when wa is done, or by itself if wa dies. wa no longer runs
+  `systemctl`.
+- **Breaking:** the systemd user unit is now `wa-sync.service` and runs
+  `wa sync`. To migrate from 0.1.0:
+
+  ```sh
+  systemctl --user disable --now wacli-sync
+  rm ~/.config/systemd/user/wacli-sync.service
+  install -Dm644 contrib/systemd/wa-sync.service ~/.config/systemd/user/wa-sync.service
+  systemctl --user daemon-reload
+  systemctl --user enable --now wa-sync
+  ```
+
+  With the old unit still running, wa refuses store-lock operations and says
+  why.
+- **Breaking:** `wa status` prints `{"wacli": …, "wa_sync": …}`: wacli's state
+  as before, plus the state of `wa sync` (`null` when it is not running).
+- The TUI points to `wa sync` instead of `systemctl` when sync is stopped or
+  WhatsApp is not linked, in every language.
+
+### Removed
+
+- `WA_SYSTEMCTL`.
+
 ## [0.1.0] - 2026-12-10
 
 First release: a WhatsApp terminal interface and MCP server that share one
@@ -46,4 +91,5 @@ against `checksums.txt` (and optionally with
 Or: `go install github.com/Nibblex/wa/cmd/wa@v0.1.0`. See the README for
 linking WhatsApp and running the sync service.
 
+[0.2.0]: https://github.com/Nibblex/wa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Nibblex/wa/releases/tag/v0.1.0
