@@ -102,7 +102,18 @@ func New(wa *wacli.Client, opt Options) *mcp.Server {
 
 // Run serves MCP over stdio.
 func Run(ctx context.Context, wa *wacli.Client, opt Options) error {
-	return New(wa, opt).Run(ctx, &mcp.StdioTransport{})
+	return serve(ctx, New(wa, opt), &mcp.StdioTransport{})
+}
+
+// serve runs srv until the client disconnects or ctx ends. Both are a
+// normal end: a client that stops the server (SIGTERM, SIGINT) must see it
+// exit cleanly, not fail.
+func serve(ctx context.Context, srv *mcp.Server, t mcp.Transport) error {
+	err := srv.Run(ctx, t)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 func ptr[T any](v T) *T { return &v }

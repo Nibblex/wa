@@ -4,6 +4,15 @@ All notable changes to wa. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-11
+
+### Fixed
+
+- `wa mcp` exits cleanly (status 0, nothing on stderr) when its client stops
+  it with `SIGTERM` or `SIGINT` or hangs up. It used to exit with status 1
+  and "wa: context canceled", which clients such as OpenCode log as a
+  transport error.
+
 ## [0.4.0] - 2026-12-11
 
 Out of the box: install wa and wacli, open wa, link. Nothing else to set up.
@@ -146,6 +155,7 @@ against `checksums.txt` (and optionally with
 Or: `go install github.com/Nibblex/wa/cmd/wa@v0.1.0`. See the README for
 linking WhatsApp and running the sync service.
 
+[0.4.1]: https://github.com/Nibblex/wa/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Nibblex/wa/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Nibblex/wa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Nibblex/wa/releases/tag/v0.2.0

@@ -437,3 +437,44 @@ func TestConfirmationDialogIsTranslated(t *testing.T) {
 		t.Errorf("es-AR unknown recipient:\n%s", e.prompts[1])
 	}
 }
+
+// Stopping the server (the client's SIGTERM cancels ctx) and the client
+// hanging up are both a clean end, not an error.
+func TestServeEndsCleanly(t *testing.T) {
+	newServer := func() *mcp.Server { return New(wacli.New(), Options{Home: t.TempDir()}) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	st, ct := mcp.NewInMemoryTransports()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, newServer(), st) }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stopped by a signal: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not stop")
+	}
+
+	st, ct = mcp.NewInMemoryTransports()
+	go func() { done <- serve(context.Background(), newServer(), st) }()
+	cs, err = mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("client hung up: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not stop when the client hung up")
+	}
+}

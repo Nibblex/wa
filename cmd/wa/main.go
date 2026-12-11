@@ -22,7 +22,7 @@ import (
 	"github.com/Nibblex/wa/internal/wacli"
 )
 
-var version = "0.4.0"
+var version = "0.4.1"
 
 func usage() string {
 	var langs []string
