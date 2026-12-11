@@ -31,7 +31,17 @@ small fake programs written to a temporary directory:
 - **`internal/supervise`**: a fake `wacli` whose `sync --follow` holds a
   pid-file lock. Covers starting and restarting wacli, waiting while
   unlinked, pauses as leases (released, abandoned by a dying client,
-  expired), a second pause, a second supervisor, and a clean shutdown.
+  expired), a second pause, a second supervisor, and a clean shutdown. For
+  autostart, the test binary runs itself as the background `wa sync`: one
+  start for several callers, `WA_SYNC_AUTOSTART=0`, and a supervisor run by
+  an init taking over (the old one and its wacli gone, the socket kept).
+- **`internal/service`**: a fake machine under a temporary root (`/proc`,
+  the init's traces, wacli) with init commands that only log and FIFOs that
+  play `runsv` and `s6-supervise`. Covers telling the init systems apart, the
+  refusals (systemd as root, other inits without root, no user, odd paths,
+  no wacli, s6-rc), the files and commands for each init, lingering, a
+  `wa sync` that is not the service's, and that every file in `contrib/`
+  still holds what the installer fills in.
 - **`internal/maint`**: the same kind of fake under a real supervisor. Covers
   pause, run and resume; refusing a wacli that `wa sync` does not run, alone
   or next to a supervisor; no pause without a daemon; a failed resume that
@@ -64,14 +74,16 @@ screenshot in the README was made that way.
 
 ## Init systems
 
-[test/inits/run.sh](../test/inits/run.sh) runs `wa sync` under OpenRC,
-runit, s6 and dinit, each as PID 1 of an Alpine container, with the files
-from [contrib/](../contrib/) and a fake wacli
+[test/inits/run.sh](../test/inits/run.sh) runs wa under OpenRC, runit, s6
+and dinit, each as PID 1 of an Alpine container, with a fake wacli
 ([test/inits/fake-wacli](../test/inits/fake-wacli)). Inside each container
-[check.sh](../test/inits/check.sh) verifies that the init starts `wa sync`,
-that `wa maint` pauses, runs and resumes, that a crashed wacli and a killed
-`wa sync` come back with no leftover process, and that stopping and starting
-the service works.
+[check.sh](../test/inits/check.sh) goes through what a person does: `wa auth`
+starts `wa sync` by itself, `wa sync --install` (with `SUDO_USER=alice`)
+takes over, and after the container restarts the init starts it at boot.
+Then it verifies that `wa maint` pauses, runs and resumes, that a crashed
+wacli and a killed `wa sync` come back with no leftover process, that
+stopping and starting the service works, that installing again restarts it,
+and that `--uninstall` leaves no process and no file.
 
 ```sh
 test/inits/run.sh            # all four

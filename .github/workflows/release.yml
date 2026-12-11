@@ -63,6 +63,7 @@ jobs:
               -ldflags "-s -w -X main.version=${version}" -o "dist/${name}/wa" ./cmd/wa
             cp README.md LICENSE "${RUNNER_TEMP}/CHANGELOG.md" "dist/${name}/"
             cp -r contrib/. "dist/${name}/contrib/"
+            rm -f "dist/${name}/contrib/"*.go  # the Go package that embeds them
             tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt && cat checksums.txt)

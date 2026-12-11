@@ -6,8 +6,10 @@ var italian = catalog{
 	weekdays: [7]string{"domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"},
 	months:   [12]string{"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"},
 	messages: map[string]string{
-		"✓ linked": "✓ collegato",
-		"Keep wa auth running until the phone is linked.": "Lascia wa auth in esecuzione finché il telefono non è collegato.",
+		"wa sync started in the background: it keeps WhatsApp online": "wa sync avviato in background: mantiene WhatsApp online",
+		"could not start wa sync: %v":                                 "impossibile avviare wa sync: %v",
+		"✓ linked":                                                    "✓ collegato",
+		"Keep wa auth running until the phone is linked.":             "Lascia wa auth in esecuzione finché il telefono non è collegato.",
 		"On your phone, open WhatsApp → Linked devices → Link a device → Link with phone number instead, and type this code:": "Sul telefono, apri WhatsApp → Dispositivi collegati → Collega un dispositivo → Collega con il numero di telefono, e digita questo codice:",
 		"Linked. Bringing the recent messages…":                                                                                    "Collegato. Recupero dei messaggi recenti…",
 		"Scan this QR code from WhatsApp on your phone: Linked devices → Link a device.":                                           "Scansiona questo codice QR da WhatsApp sul telefono: Dispositivi collegati → Collega un dispositivo.",

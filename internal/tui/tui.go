@@ -23,6 +23,7 @@ import (
 
 	"github.com/Nibblex/wa/internal/i18n"
 	"github.com/Nibblex/wa/internal/link"
+	"github.com/Nibblex/wa/internal/supervise"
 	"github.com/Nibblex/wa/internal/wacli"
 )
 
@@ -204,6 +205,18 @@ type statusMsg struct {
 	err error
 }
 
+type autostartMsg struct {
+	started bool
+	err     error
+}
+
+// autostart starts wa sync in the background when none runs, so that
+// WhatsApp stays online without setting anything up.
+func autostart() tea.Msg {
+	started, err := supervise.Ensure(supervise.SocketPath())
+	return autostartMsg{started: started, err: err}
+}
+
 type msgsMsg struct {
 	jid  string
 	seq  int
@@ -272,7 +285,7 @@ func (m *Model) refresh() tea.Cmd {
 // ---- Bubble Tea ---------------------------------------------------------------
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadChats(wacli.MirrorSignature(m.storeDir)), m.loadStatus(), m.poll(), statusTick())
+	return tea.Batch(m.loadChats(wacli.MirrorSignature(m.storeDir)), m.loadStatus(), m.poll(), statusTick(), autostart)
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -298,6 +311,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			st := msg.st
 			m.status, m.statusErr = &st, nil
+		}
+		return m, nil
+
+	case autostartMsg:
+		switch {
+		case msg.started:
+			m.setNote(tr("wa sync started in the background: it keeps WhatsApp online"), false)
+			return m, m.loadStatus()
+		case msg.err != nil && !errors.Is(msg.err, supervise.ErrAutostartOff):
+			m.setNote(tr("could not start wa sync: %v", msg.err), true)
 		}
 		return m, nil
 

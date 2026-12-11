@@ -47,8 +47,10 @@ stable.
   `wacli.db`. Only `internal/wacli` runs wacli; reads use `--read-only`.
 - **Store-lock operations** (anything wacli refuses while `sync --follow`
   runs) go through `internal/maint`, which takes a pause lease from `wa sync`
-  (`internal/supervise`). Never stop wacli or call an init system from wa:
-  wa must keep working under any init, or none.
+  (`internal/supervise`). Never stop wacli or call an init system at run
+  time: wa must keep working under any init, or none. Only
+  `wa sync --install` and `--uninstall` (`internal/service`), which a person
+  runs on purpose, call the init system's commands.
 - **Linking is for people.** Only `wa auth` and the TUI link a device,
   through `internal/link`; never expose it, or `wacli auth`, over MCP.
 - **No send without confirmation.** MCP send tools go through the gate in
@@ -67,4 +69,6 @@ stable.
 
 - Commit binaries, captures of real chats, phone numbers or account data.
 - Move or delete a published tag (the Go checksum database has recorded it).
-- Change a file in `contrib/` without running `test/inits/run.sh`.
+- Change a file in `contrib/` without running `test/inits/run.sh`; the
+  installer fills in the example user and paths in those files
+  (`internal/service`), so keep them.

@@ -55,6 +55,10 @@ type Options struct {
 	AuthPoll   time.Duration // how often to check for a link while unlinked (30s)
 	StopWait   time.Duration // grace before SIGKILL when stopping wacli (30s)
 	MaxPause   time.Duration // a lease ends after this even if held (30m)
+
+	// Autostarted marks a wa sync that wa started by itself (see Ensure).
+	// One run by an init system takes its place: it asks it to quit.
+	Autostarted bool
 }
 
 func (o *Options) defaults() {
@@ -82,16 +86,18 @@ func (o *Options) defaults() {
 
 // Status is what the control socket reports.
 type Status struct {
-	Running  bool `json:"running"` // wacli sync is up
-	PID      int  `json:"pid,omitempty"`
-	Paused   bool `json:"paused"`   // a client holds a pause
-	Linked   bool `json:"linked"`   // wacli reports an authenticated store
-	Restarts int  `json:"restarts"` // unexpected exits since start
+	Running     bool `json:"running"` // wacli sync is up
+	PID         int  `json:"pid,omitempty"`
+	Paused      bool `json:"paused"`      // a client holds a pause
+	Linked      bool `json:"linked"`      // wacli reports an authenticated store
+	Restarts    int  `json:"restarts"`    // unexpected exits since start
+	Autostarted bool `json:"autostarted"` // started by wa, not by an init system
+	Supervisor  int  `json:"supervisor_pid"`
 }
 
 // request and reply are the control protocol: one JSON object per line.
 type request struct {
-	Op string `json:"op"` // "pause", "resume", "status"
+	Op string `json:"op"` // "pause", "resume", "status", "quit"
 }
 
 type reply struct {
@@ -111,18 +117,27 @@ type supervisor struct {
 	checked  bool // linked holds a real answer
 	restarts int
 	wake     chan struct{} // nudges the main loop (pause ended)
+	quit     context.CancelFunc
 }
 
-// Run supervises wacli until ctx ends, then stops it and returns nil.
+// Run supervises wacli until ctx ends (or a client asks it to quit), then
+// stops it and returns nil.
 func Run(ctx context.Context, opt Options) error {
 	opt.defaults()
-	s := &supervisor{opt: opt, wake: make(chan struct{}, 1)}
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
+	s := &supervisor{opt: opt, wake: make(chan struct{}, 1), quit: quit}
 
-	ln, err := listen(opt.Socket)
+	ln, err := listen(opt.Socket, opt.Autostarted, opt.StopWait+10*time.Second)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(opt.Socket)
+	mine, _ := os.Stat(opt.Socket)
+	defer func() { // unless a successor already put its own socket there
+		if cur, err := os.Stat(opt.Socket); err == nil && mine != nil && os.SameFile(cur, mine) {
+			_ = os.Remove(opt.Socket)
+		}
+	}()
 	defer ln.Close()
 	go s.serve(ctx, ln)
 
@@ -297,15 +312,22 @@ func (s *supervisor) stopChild() {
 
 // ---- control socket -----------------------------------------------------------
 
-// listen opens the control socket, refusing when another supervisor answers
-// on it and replacing a stale socket file.
-func listen(path string) (net.Listener, error) {
+// listen opens the control socket, replacing a stale socket file. When
+// another supervisor answers, it refuses, unless that one was autostarted
+// and this one was not: then it asks it to quit and takes its place.
+func listen(path string, autostarted bool, quitWait time.Duration) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
 		c.Close()
-		return nil, fmt.Errorf("another wa sync is already running (%s)", path)
+		st, err := Query(path)
+		if err != nil || !st.Autostarted || autostarted {
+			return nil, fmt.Errorf("another wa sync is already running (%s)", path)
+		}
+		if err := Quit(path, quitWait); err != nil {
+			return nil, fmt.Errorf("the wa sync that wa started could not be stopped: %w", err)
+		}
 	}
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
@@ -337,7 +359,9 @@ func (s *supervisor) serve(ctx context.Context, ln net.Listener) {
 }
 
 // sameUser accepts only connections from our own user (the socket's mode
-// already does; this guards against a too permissive umask or directory).
+// already does; this guards against a too permissive umask or directory),
+// and from root, which can do anything anyway and checks the service it
+// installs (wa sync --install).
 func sameUser(c *net.UnixConn) bool {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -350,7 +374,7 @@ func sameUser(c *net.UnixConn) bool {
 	}); err != nil || credErr != nil {
 		return false
 	}
-	return int(cred.Uid) == os.Getuid()
+	return int(cred.Uid) == os.Getuid() || cred.Uid == 0
 }
 
 func (s *supervisor) handle(ctx context.Context, c *net.UnixConn) {
@@ -416,6 +440,10 @@ func (s *supervisor) handle(ctx context.Context, c *net.UnixConn) {
 					s.resume("")
 				}
 				_ = enc.Encode(reply{OK: true})
+			case "quit":
+				s.logf("asked to quit")
+				_ = enc.Encode(reply{OK: true})
+				s.quit()
 			default:
 				_ = enc.Encode(reply{Error: fmt.Sprintf("unknown op %q", r.Op)})
 			}
@@ -454,7 +482,8 @@ func (s *supervisor) resume(why string) {
 func (s *supervisor) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{Paused: s.paused, Linked: s.linked, Restarts: s.restarts}
+	st := Status{Paused: s.paused, Linked: s.linked, Restarts: s.restarts,
+		Autostarted: s.opt.Autostarted, Supervisor: os.Getpid()}
 	if s.cmd != nil && s.cmd.Process != nil {
 		st.Running, st.PID = true, s.cmd.Process.Pid
 	}
@@ -513,6 +542,46 @@ func (l *Lease) call(op string, timeout time.Duration) error {
 		return errors.New(rep.Error)
 	}
 	return nil
+}
+
+// Quit asks the supervisor at socket to stop wacli and exit, and waits
+// until its process is gone, so wacli's store lock is free.
+func Quit(socket string, wait time.Duration) error {
+	st, err := Query(socket)
+	if err != nil {
+		return ErrNoSupervisor
+	}
+	c, err := net.DialTimeout("unix", socket, 2*time.Second)
+	if err != nil {
+		return ErrNoSupervisor
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := json.NewEncoder(c).Encode(request{Op: "quit"}); err != nil {
+		return err
+	}
+	var rep reply
+	if err := json.NewDecoder(c).Decode(&rep); err != nil {
+		return err
+	}
+	if !rep.OK {
+		return errors.New(rep.Error)
+	}
+	gone := func() bool {
+		if st.Supervisor > 0 && st.Supervisor != os.Getpid() {
+			return syscall.Kill(st.Supervisor, 0) == syscall.ESRCH
+		}
+		_, err := Query(socket)
+		return err != nil
+	}
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		if gone() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("wa sync still runs after %s", wait)
 }
 
 // Query returns the supervisor's status.

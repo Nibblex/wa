@@ -54,8 +54,9 @@ enter write · m messages · / filter · space mark · q quit · ? help
   itself refuses to send without your tick, whatever the model does.
 - **Seven interface languages**: English, Spanish (neutral and Rioplatense),
   Portuguese (Brazil), French, German and Italian.
-- **Any init system, or none.** `wa sync` keeps wacli's session online and
-  can run under systemd, OpenRC, runit, s6, dinit or a plain terminal.
+- **Nothing to set up.** wa starts `wa sync`, which keeps wacli's session
+  online, by itself. `wa sync --install` makes it start with the computer
+  under systemd, OpenRC, runit, s6 or dinit.
 - **Light.** One static Go binary (no cgo), plus wacli. No Node, no Docker.
 
 ## How it works
@@ -132,22 +133,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~/.local/bin/wa ./cmd/wa
 
 ## Getting started
 
-**1. Keep the session online** with `wa sync`, which runs
-`wacli sync --follow`, restarts it, and pauses it when wa needs to. Until
-WhatsApp is linked it just waits. Run it as your user under your init system;
-[contrib/](contrib/) has ready files and instructions for systemd, OpenRC,
-runit, s6 and dinit. With systemd:
-
-```sh
-install -Dm644 contrib/systemd/wa-sync.service ~/.config/systemd/user/wa-sync.service
-systemctl --user daemon-reload
-systemctl --user enable --now wa-sync
-sudo loginctl enable-linger "$USER"  # keep it running without a login session
-```
-
-Without an init system, keep it in a terminal: `tmux new -d -s wa-sync wa sync`.
-
-**2. Link WhatsApp once.** Open `wa` and press `c`, or from a shell:
+**1. Open wa and link WhatsApp**: press `c`, or from a shell:
 
 ```sh
 wa auth                            # scan the QR code with your phone
@@ -158,20 +144,27 @@ On the phone, open WhatsApp → *Linked devices* → *Link a device* and scan
 the code, or choose *Link with phone number instead* and type the code wa
 shows. The QR code needs a terminal of about 65×35 characters: when the TUI
 is smaller, it shows the code full screen through mpv, like pictures; the
-phone number works anywhere. While linking, wa pauses `wa sync`, which takes
-over the session as soon as the phone is linked.
+phone number works anywhere.
 
-The first sync brings roughly the last three months of history. Options
-after `--` go to `wacli auth`, for example `wa auth -- --full-history`.
+That is all. wa starts `wa sync`, the process that keeps WhatsApp online, in
+the background, and it keeps running after you close wa, so the MCP server
+can still send. The first sync brings roughly the last three months of
+history; options after `--` go to `wacli auth`, for example
+`wa auth -- --full-history`.
 
-**3. Run wa**:
+**2. Optionally, keep it online from boot**, before you open wa:
 
 ```sh
-wa              # the terminal interface
-wa status       # link, daemon and mirror state as JSON
+wa sync --install                        # systemd: a user service
+sudo "$(command -v wa)" sync --install   # OpenRC, runit, s6 or dinit
 ```
 
-The header shows **● sync running** when the daemon owns the session.
+It detects the init system, installs and starts the service, and takes over
+from the `wa sync` wa had started. `wa sync --uninstall` undoes it.
+[contrib/](contrib/) explains what it writes, and how to do it by hand.
+
+The header shows **● sync running** when `wa sync` owns the session, and
+`wa status` prints the state of the link, `wa sync` and the mirror as JSON.
 
 ## The terminal interface
 
@@ -279,13 +272,16 @@ wa has no configuration file; a few environment variables cover the rest.
 | `WA_WACLI_BIN` | `wacli` from `PATH` | the wacli binary |
 | `WACLI_STORE_DIR` | `$XDG_STATE_HOME/wacli` or `~/.local/state/wacli` | wacli's store, if you moved it |
 | `WA_SYNC_SOCKET` | `$XDG_STATE_HOME/wa/sync.sock` or `~/.local/state/wa/sync.sock` | control socket of `wa sync` |
+| `WA_SYNC_AUTOSTART` | on | `0` stops wa from starting `wa sync` by itself |
 | `WA_MPV_ARGS` | detected | mpv flags that decide where pictures and video show |
 | `WA_PLAYER` | `mpv`, else `ffplay` | command that plays voice notes |
 
 Files wa writes: downloaded media in `~/.cache/wa/media` (shared by audio
 and the viewer; files older than 30 days or beyond 500 MB are pruned),
 `download_media` output in `~/.local/share/wa/media`, the `wa sync` control
-socket in `~/.local/state/wa`, and mpv control sockets in `$XDG_RUNTIME_DIR`.
+socket and, when wa starts it, its log in `~/.local/state/wa`, and mpv control
+sockets and QR images (while linking) in `$XDG_RUNTIME_DIR`.
+`wa sync --install` writes only the service files it lists.
 wa never writes to wacli's database itself.
 
 ## Limitations

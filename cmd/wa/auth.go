@@ -57,6 +57,7 @@ func runAuth(wa *wacli.Client, args []string) error {
 		}
 	}
 
+	ensureSync() // so that it takes over as soon as the phone is linked
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	out := &authOutput{w: os.Stdout, fd: os.Stdout.Fd(), tty: term.IsTerminal(os.Stdout.Fd())}

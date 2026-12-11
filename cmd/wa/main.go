@@ -16,12 +16,13 @@ import (
 	"github.com/Nibblex/wa/internal/i18n"
 	"github.com/Nibblex/wa/internal/maint"
 	"github.com/Nibblex/wa/internal/mcpserver"
+	"github.com/Nibblex/wa/internal/service"
 	"github.com/Nibblex/wa/internal/supervise"
 	"github.com/Nibblex/wa/internal/tui"
 	"github.com/Nibblex/wa/internal/wacli"
 )
 
-var version = "0.3.0"
+var version = "0.4.0"
 
 func usage() string {
 	var langs []string
@@ -37,14 +38,20 @@ Usage:
                            link this device: shows a QR code, or with --phone
                            a code to type on that phone (ARGS go to wacli auth)
   wa sync [-- ARGS]        keep "wacli sync --follow" running (ARGS go to it)
+  wa sync --install        make wa sync start with the system: a systemd user
+                           service, or with sudo an OpenRC, runit, s6 or
+                           dinit service run as you (--user NAME otherwise)
+  wa sync --uninstall      remove that service
   wa status                wacli and wa sync state as JSON
   wa version
 
 The WhatsApp session belongs to wacli. Link once with "wa auth" (or c in the
-TUI), then keep "wa sync" running under your init system, or in a terminal:
-it runs "wacli sync --follow", restarts it, and pauses it when wa needs
-wacli's store lock. The TUI and the MCP server read wacli's local mirror and
-hand sends over to that process, so everything counts as a single linked
+TUI). "wa sync" keeps it online: it runs "wacli sync --follow", restarts it,
+and pauses it when wa needs wacli's store lock. The TUI, wa auth and the MCP
+server start it in the background when it is not running
+(WA_SYNC_AUTOSTART=0 turns that off); "wa sync --install" makes it start
+with the system instead. The TUI and the MCP server read wacli's local mirror
+and hand sends over to that process, so everything counts as a single linked
 device.
 
 Languages: ` + strings.Join(langs, ", ") + `.
@@ -54,8 +61,9 @@ English otherwise.
 Everything a model or a script reads stays in English.
 
 Environment: WA_LANG, WA_WACLI_BIN (wacli binary), WACLI_STORE_DIR (wacli
-store), WA_SYNC_SOCKET (wa sync control socket), WA_MPV_ARGS (how mpv shows
-pictures), WA_PLAYER (audio player).
+store), WA_SYNC_SOCKET (wa sync control socket), WA_SYNC_AUTOSTART (0: never
+start wa sync), WA_MPV_ARGS (how mpv shows pictures), WA_PLAYER (audio
+player).
 
 Documentation: https://github.com/Nibblex/wa
 `
@@ -76,6 +84,7 @@ func main() {
 	case "mcp":
 		var lang i18n.Lang
 		if lang, err = parseLang("mcp", args); err == nil {
+			ensureSync() // sends go through it
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			err = mcpserver.Run(ctx, wa, mcpserver.Options{Version: version, Lang: lang})
@@ -115,20 +124,50 @@ func main() {
 	}
 }
 
-// runSync supervises wacli sync --follow until a signal arrives.
+// runSync supervises wacli sync --follow until a signal arrives, or
+// installs or removes its service.
 func runSync(wa *wacli.Client, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage()) }
 	socket := fs.String("socket", supervise.SocketPath(), "control socket")
+	install := fs.Bool("install", false, "make wa sync start with the system")
+	uninstall := fs.Bool("uninstall", false, "remove the service")
+	who := fs.String("user", "", "whose service, when run as root")
+	autostarted := fs.Bool("autostarted", false, "started by wa itself (internal)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			os.Exit(0)
 		}
 		os.Exit(2)
 	}
+	if *install || *uninstall {
+		if *install && *uninstall {
+			return errors.New("--install or --uninstall, not both")
+		}
+		sys, err := service.Real(os.Stdout)
+		if err != nil {
+			return err
+		}
+		t, err := sys.Target(*who)
+		if err != nil {
+			return err
+		}
+		if *install {
+			return sys.Install(t)
+		}
+		return sys.Uninstall(t)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	return supervise.Run(ctx, supervise.Options{Wacli: wa.Bin, SyncArgs: fs.Args(), Socket: *socket})
+	return supervise.Run(ctx, supervise.Options{Wacli: wa.Bin, SyncArgs: fs.Args(), Socket: *socket, Autostarted: *autostarted})
+}
+
+// ensureSync starts wa sync in the background when none runs (unless
+// WA_SYNC_AUTOSTART=0); a failure is reported, not fatal.
+func ensureSync() {
+	if _, err := supervise.Ensure(supervise.SocketPath()); err != nil && !errors.Is(err, supervise.ErrAutostartOff) {
+		fmt.Fprintln(os.Stderr, "wa: could not start wa sync:", err)
+	}
 }
 
 func runTUI(wa *wacli.Client, args []string) error {

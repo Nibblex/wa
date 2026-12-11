@@ -4,6 +4,34 @@ All notable changes to wa. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-11
+
+Out of the box: install wa and wacli, open wa, link. Nothing else to set up.
+
+### Added
+
+- The TUI, `wa auth` and `wa mcp` start `wa sync` in the background when
+  none is running, in its own session so it outlives them, logging to
+  `~/.local/state/wa/sync.log`. `WA_SYNC_AUTOSTART=0` turns this off.
+- `wa sync --install` makes `wa sync` start with the computer: a systemd user
+  unit (with lingering), or, with sudo, an OpenRC, runit, s6 or dinit service
+  that runs as you (`--user NAME` for someone else). It detects the init
+  system, writes the files of `contrib/` with the real user and paths,
+  enables and starts the service, and waits until it answers. Running it
+  again updates it; `wa sync --uninstall` removes it. With s6-rc it explains
+  the manual step instead.
+- A `wa sync` run by an init system replaces one that wa started by itself.
+- `wa status` shows whether `wa sync` was autostarted, and its pid.
+- The container tests go through autostart, `--install`, a reboot of each
+  container and `--uninstall`.
+
+### Changed
+
+- Getting started is two steps: link from wa; optionally,
+  `wa sync --install`.
+- The `wa sync` control socket also answers root, which `--install` uses to
+  check the service it started.
+
 ## [0.3.0] - 2026-12-11
 
 Link WhatsApp from wa itself, without running wacli by hand.
@@ -118,6 +146,7 @@ against `checksums.txt` (and optionally with
 Or: `go install github.com/Nibblex/wa/cmd/wa@v0.1.0`. See the README for
 linking WhatsApp and running the sync service.
 
+[0.4.0]: https://github.com/Nibblex/wa/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Nibblex/wa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Nibblex/wa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Nibblex/wa/releases/tag/v0.1.0

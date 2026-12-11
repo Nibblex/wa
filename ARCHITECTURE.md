@@ -32,8 +32,9 @@ internal/mcpserver/     MCP tools and the confirmation gate
 internal/supervise/     wa sync: runs and restarts wacli sync, serves pause leases
 internal/maint/         runs store-lock operations inside a pause lease
 internal/link/          links the device with wacli auth inside a pause lease; QR drawing
+internal/service/       wa sync --install / --uninstall for each init system
 internal/i18n/          translations of what people read (TUI, wa auth, MCP dialog)
-contrib/                service files for wa sync: systemd, OpenRC, runit, s6, dinit
+contrib/                service files for wa sync (systemd, OpenRC, runit, s6, dinit), embedded
 test/inits/             runs wa sync under each init system in containers
 ```
 
@@ -77,11 +78,14 @@ child and:
   loop;
 - serves a control socket, `~/.local/state/wa/sync.sock` (owner-only mode,
   and peers must be the same user), speaking one JSON request per line:
-  `status`, `pause`, `resume`;
+  `status`, `pause`, `resume`, `quit`;
 - stops wacli on `SIGTERM`, `SIGINT` or `SIGHUP` before exiting, and starts it
   with `Pdeathsig`, so a killed `wa sync` never leaves a wacli holding the
   lock;
-- refuses to start twice for the same socket.
+- refuses to start twice for the same socket, except that one run by an
+  init system replaces one that wa started by itself (below): it asks it to
+  `quit` and waits until its process, and so its wacli, is gone. Each
+  `wa sync` removes the socket file on exit only if it is still its own.
 
 A **pause is a lease**: `pause` stops wacli and returns once its lock is free;
 wacli stays stopped while the client's connection is open and comes back on
@@ -90,9 +94,32 @@ A pause cannot outlive the process that asked for it.
 
 The socket path depends on `HOME` (or `XDG_STATE_HOME`), not on a login
 session, so a service started by any init and the TUI in a terminal find each
-other. Init systems only need to run `wa sync` as the user and restart it if
-it dies; [contrib/](contrib/) has files for systemd, OpenRC, runit, s6 and
-dinit, all exercised by `test/inits`.
+other. Peers must be the same user, or root (which `--install` uses to check
+the service it started).
+
+### Who starts wa sync
+
+Out of the box, wa itself. The TUI (when it opens), `wa auth` and `wa mcp`
+call `supervise.Ensure`: when nothing answers on the socket, it starts
+`wa sync --autostarted` in its own session (`setsid`, no `Pdeathsig`), so it
+outlives them, logging to `~/.local/state/wa/sync.log` (rotated once past
+4 MB), and waits until it answers. A `flock` on
+`~/.local/state/wa/autostart.lock` keeps two starters from racing.
+`WA_SYNC_AUTOSTART=0` turns it off. `wa status` never starts it.
+
+To have it from boot, `wa sync --install` (package `internal/service`)
+installs a service. It recognises the init system (`/run/systemd/system`,
+then PID 1's name, then `/run/openrc`) and, for runit and s6, reads the
+directory the supervisor scans from its command line in `/proc`. It renders
+the files of [contrib/](contrib/), which are embedded in the binary, by
+replacing the example user, home and paths with the real ones; a test fails
+if a file in `contrib/` no longer holds what it replaces. Then it enables and
+starts the service with the init's own commands and waits until a new,
+non-autostarted `wa sync` answers. systemd gets a user unit (and lingering);
+the others, run with sudo, a system service that runs as the user from
+`SUDO_USER`. `test/inits` exercises all of it, including a reboot of each
+container. Apart from `--install` and `--uninstall`, wa never calls an init
+system.
 
 ### Store-lock operations
 
@@ -191,7 +218,9 @@ never translated. See [docs/translating.md](docs/translating.md).
    and MCP can never link a device.
 3. A sync pause always ends with wacli started again: it is a lease that
    cannot outlive the process holding it.
-4. No mpv outlives wa.
+4. No mpv outlives wa, and no wacli outlives the wa process that started it.
+   `wa sync` is meant to outlive wa: it runs as a service or in its own
+   session.
 5. Text from WhatsApp is data: the MCP marks it untrusted, and the TUI
    strips control characters and bidi overrides before drawing it.
 6. Code, comments and machine-facing output are in English; people-facing
