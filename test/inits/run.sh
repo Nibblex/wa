@@ -58,7 +58,7 @@ RUN $setup
 CMD $cmd
 EOC
 	echo "== $init"
-	"$ENGINE" build -q -t "wa-init-test-$init" "$work" >/dev/null
+	"$ENGINE" build -q -f "$work/Containerfile" -t "wa-init-test-$init" "$work" >/dev/null
 	cid=$("$ENGINE" run -d "wa-init-test-$init")
 	if "$ENGINE" exec "$cid" /bin/sh /check.sh "$stop" "$start"; then :; else
 		failed="$failed $init"

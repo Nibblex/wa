@@ -4,7 +4,7 @@ All notable changes to wa. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.2.0] - 2026-12-10
+## [0.2.0] - 2026-12-11
 
 wa no longer depends on systemd: any init system, or none, can keep
 WhatsApp online.
