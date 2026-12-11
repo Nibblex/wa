@@ -41,6 +41,7 @@ var helpSections = []helpSection{
 		row("L", i18n.Mark("leave groups, optionally deleting the local copy")),
 		row("m", i18n.Mark("message mode")),
 		row("p", i18n.Mark("stop the audio")),
+		row("c", i18n.Mark("link this device to WhatsApp, when it is not linked")),
 		row("r", i18n.Mark("reload")),
 		row("q", i18n.Mark("quit wa")),
 	}},

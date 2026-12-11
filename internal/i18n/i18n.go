@@ -1,5 +1,5 @@
-// Package i18n translates the text wa shows to people: the TUI and the MCP
-// confirmation dialog.
+// Package i18n translates the text wa shows to people: the TUI, wa auth and
+// the MCP confirmation dialog.
 //
 // Messages are written in English in the code and looked up by that English
 // text (gettext style), so the code reads naturally and a missing translation

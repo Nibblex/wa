@@ -4,6 +4,33 @@ All notable changes to wa. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-11
+
+Link WhatsApp from wa itself, without running wacli by hand.
+
+### Added
+
+- `wa auth` links this device: it shows the QR code in the terminal,
+  redrawing it when WhatsApp renews it, or with `--phone NUMBER` a code to
+  type on the phone. Options after `--` go to `wacli auth` (for example
+  `-- --full-history`). Its messages follow `--lang` and `$WA_LANG`.
+- In the TUI, `c` links the device when WhatsApp is not linked: QR code or
+  phone number. The QR code shows in the terminal when it fits (about 65×35
+  characters) and otherwise full screen through the picture viewer; it closes
+  by itself once the phone pairs, and the chats fill in while the recent
+  history arrives.
+- Linking pauses `wa sync` and hands it the session as soon as the phone is
+  linked, instead of up to 30 seconds later (or a minute, when its check
+  collided with the pairing).
+
+### Changed
+
+- The TUI, `wa help`, `wa sync`'s log and the docs point to `wa auth` or `c`
+  instead of `wacli auth`. When the phone removed the device, wa explains how
+  to clear the old session (`wacli auth logout`).
+- Before the first link, the TUI no longer reports that it could not read
+  the chats: there is no mirror yet.
+
 ## [0.2.0] - 2026-12-11
 
 wa no longer depends on systemd: any init system, or none, can keep
@@ -91,5 +118,6 @@ against `checksums.txt` (and optionally with
 Or: `go install github.com/Nibblex/wa/cmd/wa@v0.1.0`. See the README for
 linking WhatsApp and running the sync service.
 
+[0.3.0]: https://github.com/Nibblex/wa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Nibblex/wa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Nibblex/wa/releases/tag/v0.1.0

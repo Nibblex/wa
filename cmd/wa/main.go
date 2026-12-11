@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"github.com/Nibblex/wa/internal/wacli"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 func usage() string {
 	var langs []string
@@ -32,19 +33,24 @@ func usage() string {
 Usage:
   wa [tui] [--lang CODE]   terminal interface (default; ? lists the keys)
   wa mcp [--lang CODE]     MCP server over stdio
+  wa auth [--phone NUMBER] [--lang CODE] [-- ARGS]
+                           link this device: shows a QR code, or with --phone
+                           a code to type on that phone (ARGS go to wacli auth)
   wa sync [-- ARGS]        keep "wacli sync --follow" running (ARGS go to it)
   wa status                wacli and wa sync state as JSON
   wa version
 
-The WhatsApp session belongs to wacli. Link once with "wacli auth", then keep
-"wa sync" running under your init system, or in a terminal: it runs
-"wacli sync --follow", restarts it, and pauses it when wa needs wacli's store
-lock. The TUI and the MCP server read wacli's local mirror and hand sends over
-to that process, so everything counts as a single linked device.
+The WhatsApp session belongs to wacli. Link once with "wa auth" (or c in the
+TUI), then keep "wa sync" running under your init system, or in a terminal:
+it runs "wacli sync --follow", restarts it, and pauses it when wa needs
+wacli's store lock. The TUI and the MCP server read wacli's local mirror and
+hand sends over to that process, so everything counts as a single linked
+device.
 
 Languages: ` + strings.Join(langs, ", ") + `.
-The TUI and the send confirmation dialog of the MCP server use --lang, then
-$WA_LANG, then the locale ($LC_ALL, $LC_MESSAGES, $LANG); English otherwise.
+The TUI, wa auth and the send confirmation dialog of the MCP server use
+--lang, then $WA_LANG, then the locale ($LC_ALL, $LC_MESSAGES, $LANG);
+English otherwise.
 Everything a model or a script reads stays in English.
 
 Environment: WA_LANG, WA_WACLI_BIN (wacli binary), WACLI_STORE_DIR (wacli
@@ -74,6 +80,8 @@ func main() {
 			defer stop()
 			err = mcpserver.Run(ctx, wa, mcpserver.Options{Version: version, Lang: lang})
 		}
+	case "auth":
+		err = runAuth(wa, args)
 	case "sync":
 		err = runSync(wa, args)
 	case "status":
@@ -96,6 +104,10 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "wa: unknown command %q\n\n%s", cmd, usage())
 		os.Exit(2)
+	}
+	var quiet quietExit
+	if errors.As(err, &quiet) {
+		os.Exit(int(quiet))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "wa:", err)
@@ -144,12 +156,17 @@ func parseLang(name string, args []string) (i18n.Lang, error) {
 		fmt.Println("wa", version)
 		os.Exit(0)
 	}
-	if *code == "" {
+	return resolveLang(*code)
+}
+
+// resolveLang is --lang when given, else $WA_LANG and the locale.
+func resolveLang(code string) (i18n.Lang, error) {
+	if code == "" {
 		return i18n.Detect(os.Getenv), nil
 	}
-	l, ok := i18n.Parse(*code)
+	l, ok := i18n.Parse(code)
 	if !ok {
-		return "", fmt.Errorf("unsupported language %q", *code)
+		return "", fmt.Errorf("unsupported language %q", code)
 	}
 	return l, nil
 }

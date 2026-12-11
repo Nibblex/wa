@@ -226,7 +226,7 @@ func (s *supervisor) checkLinked(ctx context.Context) bool {
 		case err != nil:
 			s.logf("cannot ask wacli for its link state: %v; retrying every %s", err, s.opt.AuthPoll)
 		case !linked:
-			s.logf("WhatsApp is not linked; run \"wacli auth\". Checking again every %s", s.opt.AuthPoll)
+			s.logf("WhatsApp is not linked; run \"wa auth\", or press c in wa. Checking again every %s", s.opt.AuthPoll)
 		}
 	}
 	return linked

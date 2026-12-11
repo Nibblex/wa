@@ -42,6 +42,9 @@ enter write · m messages · / filter · space mark · q quit · ? help
 - **Keyboard first.** Chat list with filter, history grouped by day, a draft
   per chat, archiving, deleting messages for you, leaving groups, batch
   actions over marked chats. `?` lists every key.
+- **Link from wa itself.** `c` in the TUI or `wa auth` shows the QR code, in
+  the terminal or full screen, or a code to type on the phone, and hands the
+  new session straight to `wa sync`.
 - **Voice notes, photos and videos** without a desktop: audio plays with mpv
   in the background; pictures and video show full screen through DRM/KMS on
   a bare Linux console, or in a window under X11/Wayland.
@@ -129,22 +132,11 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~/.local/bin/wa ./cmd/wa
 
 ## Getting started
 
-**1. Link WhatsApp once**, with wacli:
-
-```sh
-wacli auth                           # scan the QR code with your phone
-wacli auth --phone "+1 555 010 0001" # or pair with an 8-character code instead
-```
-
-With `--phone`, open WhatsApp on the phone → *Linked devices* → *Link a
-device* → *Link with phone number instead*, and type the code wacli prints.
-The first sync brings roughly the last three months of history; see
-`wacli auth --help` for `--full-history`.
-
-**2. Keep the session online** with `wa sync`, which runs
-`wacli sync --follow`, restarts it, and pauses it when wa needs to. Run it as
-your user under your init system; [contrib/](contrib/) has ready files and
-instructions for systemd, OpenRC, runit, s6 and dinit. With systemd:
+**1. Keep the session online** with `wa sync`, which runs
+`wacli sync --follow`, restarts it, and pauses it when wa needs to. Until
+WhatsApp is linked it just waits. Run it as your user under your init system;
+[contrib/](contrib/) has ready files and instructions for systemd, OpenRC,
+runit, s6 and dinit. With systemd:
 
 ```sh
 install -Dm644 contrib/systemd/wa-sync.service ~/.config/systemd/user/wa-sync.service
@@ -154,6 +146,23 @@ sudo loginctl enable-linger "$USER"  # keep it running without a login session
 ```
 
 Without an init system, keep it in a terminal: `tmux new -d -s wa-sync wa sync`.
+
+**2. Link WhatsApp once.** Open `wa` and press `c`, or from a shell:
+
+```sh
+wa auth                            # scan the QR code with your phone
+wa auth --phone "+1 555 010 0001"  # or pair with an 8-character code instead
+```
+
+On the phone, open WhatsApp → *Linked devices* → *Link a device* and scan
+the code, or choose *Link with phone number instead* and type the code wa
+shows. The QR code needs a terminal of about 65×35 characters: when the TUI
+is smaller, it shows the code full screen through mpv, like pictures; the
+phone number works anywhere. While linking, wa pauses `wa sync`, which takes
+over the session as soon as the phone is linked.
+
+The first sync brings roughly the last three months of history. Options
+after `--` go to `wacli auth`, for example `wa auth -- --full-history`.
 
 **3. Run wa**:
 
@@ -179,6 +188,7 @@ The essentials:
 | | `D` | delete the local copy of the marked or selected chats |
 | | `L` | leave the marked or selected groups |
 | | `m` | message mode |
+| | `c` | link this device, when WhatsApp is not linked |
 | | `p`, `q` | stop the audio, quit |
 | Message mode | `↑↓` `j` `k` | choose a message |
 | | `enter` | play a voice note, or view a photo, video, GIF or sticker |
@@ -236,18 +246,20 @@ Register it with your client, for example in OpenCode 2.x's `opencode.json`:
 ```
 
 The client must support MCP elicitation, which is how the confirmation dialog
-reaches you; without it, wa refuses every send. Everything the model reads
+reaches you; without it, wa refuses every send. The MCP server can never
+link a device: linking gives full access to the account, so only a person at
+`wa auth` or the TUI does it. Everything the model reads
 from WhatsApp is marked as untrusted data. [docs/mcp.md](docs/mcp.md) covers
 Goose and other clients, permissions, the confirmation protocol and the
 security model.
 
 ## Languages
 
-The TUI and the MCP confirmation dialog speak English, Spanish (`es`,
-neutral; `es-AR`, Rioplatense with voseo), Portuguese (`pt`, Brazil), French
-(`fr`), German (`de`) and Italian (`it`). wa picks the first of:
+The TUI, `wa auth` and the MCP confirmation dialog speak English, Spanish
+(`es`, neutral; `es-AR`, Rioplatense with voseo), Portuguese (`pt`, Brazil),
+French (`fr`), German (`de`) and Italian (`it`). wa picks the first of:
 
-1. `--lang CODE` (`wa --lang de`, `wa mcp --lang fr`),
+1. `--lang CODE` (`wa --lang de`, `wa auth --lang it`, `wa mcp --lang fr`),
 2. `$WA_LANG`,
 3. the locale: `$LC_ALL`, `$LC_MESSAGES`, `$LANG` (`es_AR` and `es_UY` choose
    Rioplatense Spanish),

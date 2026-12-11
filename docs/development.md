@@ -18,8 +18,8 @@ kernels (39-bit VMA) `go test -race` aborts before running anything.
 
 ## What the tests cover
 
-No Go test needs WhatsApp, wacli, mpv or an init system. They use small fake
-programs written to a temporary directory:
+No Go test needs WhatsApp, wacli, mpv, a display or an init system. They use
+small fake programs written to a temporary directory:
 
 - **`internal/mcpserver`**: a fake `wacli` shell script logs every invocation
   and answers like wacli. MCP clients from the Go SDK, connected in memory,
@@ -36,13 +36,22 @@ programs written to a temporary directory:
   pause, run and resume; refusing a wacli that `wa sync` does not run, alone
   or next to a supervisor; no pause without a daemon; a failed resume that
   recovers once the cause is gone; batch operations in one pause.
+- **`internal/link`**: a fake `wacli` whose `auth` holds the lock, shows a
+  QR code and links once the test "scans" it, under a real supervisor that
+  checks for a link only once an hour. Covers the pause during pairing and
+  the immediate hand-over to `wa sync`, linking without `wa sync`, refusing
+  when already linked, revoked or locked by another wacli, cancelling, phone
+  numbers, `wacli auth` flags, and that the QR drawing matches the code
+  module by module.
 - **`internal/tui`**: rendering helpers, the footer and help in several
   languages, confirmation keys per language, the viewer's display detection
-  against a fake sysfs, and a scan that fails if a literal sentence reaches
-  the screen without `tr`.
+  against a fake sysfs, the linking screen (number checks, the QR in the
+  terminal or on a fake viewer and its cleanup, stale attempts), and a scan
+  that fails if a literal sentence reaches the screen without `tr`.
 - **`internal/i18n`**: language detection and every catalog (see
   [translating.md](translating.md)).
-- **`internal/wacli`**: parsing helpers and error decoding.
+- **`internal/wacli`**: parsing helpers, error decoding, and `wacli auth`'s
+  event stream: every step, expired codes, failures and `SIGINT` on cancel.
 
 ## Trying the TUI without WhatsApp
 
@@ -100,8 +109,9 @@ database have already recorded it.
 ## Conventions
 
 - Code, comments, identifiers, errors and anything a model or script reads
-  are in English. Text people read goes through `tr` (TUI), `h.tr` (MCP
-  dialog) or `i18n.Mark` (tables), and every catalog must cover it.
+  are in English. Text people read goes through `tr` (TUI and `wa auth`),
+  `h.tr` (MCP dialog) or `i18n.Mark` (tables), and every catalog must cover
+  it.
 - `internal/wacli` is the only package that runs wacli. Reads use
   `--read-only`; nothing writes `wacli.db` directly.
 - New operations that need wacli's store lock go through `internal/maint`,

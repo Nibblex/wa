@@ -6,8 +6,10 @@ package tui
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Nibblex/wa/internal/i18n"
+	"github.com/Nibblex/wa/internal/link"
 	"github.com/Nibblex/wa/internal/wacli"
 )
 
@@ -114,6 +117,12 @@ type Model struct {
 	audio    *audioState // audio downloading or playing, nil when idle
 	audioGen int
 
+	linker  *link.Runner
+	linkJob *linkJob   // shared by every copy of the model
+	link    *linkState // the linking screen, nil when closed
+	linkGen int
+	linking bool // paired; wacli is still bringing the recent history
+
 	sending bool
 	note    string
 	noteErr bool
@@ -134,7 +143,8 @@ func New(wa *wacli.Client) Model {
 	vp.SoftWrap = false
 
 	return Model{wa: wa, storeDir: wacli.DefaultStoreDir(), filter: fl, input: in, vp: vp,
-		drafts: map[string]string{}, markedChats: map[string]bool{}, player: &player{}, viewer: &viewer{}}
+		drafts: map[string]string{}, markedChats: map[string]bool{}, player: &player{}, viewer: &viewer{},
+		linker: link.NewRunner(wa), linkJob: &linkJob{}}
 }
 
 // Run starts the TUI.
@@ -142,6 +152,7 @@ func Run(wa *wacli.Client, l i18n.Lang) error {
 	lang = i18n.New(l)
 	go pruneMediaCache()
 	go pruneSockets()
+	go removeQRFiles(false)
 	m := New(wa)
 	p := tea.NewProgram(m)
 
@@ -154,13 +165,16 @@ func Run(wa *wacli.Client, l i18n.Lang) error {
 		if _, ok := <-sigs; ok {
 			m.player.stop()
 			m.viewer.stop()
+			m.linkJob.stop()
 			p.Kill()
 		}
 	}()
 
 	_, err := p.Run()
-	m.player.stop() // no audio or picture outlives the TUI
+	m.player.stop() // no audio, picture or wacli auth outlives the TUI
 	m.viewer.stop()
+	m.linkJob.stop()
+	removeQRFiles(true)
 	if errors.Is(err, tea.ErrProgramKilled) {
 		return nil
 	}
@@ -289,6 +303,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case chatsMsg:
 		m.refreshing = false
+		if msg.err != nil && !mirrorExists(m.storeDir) {
+			msg.err = nil // nothing linked yet, so nothing to read: not an error
+		}
 		if msg.err != nil {
 			m.setNote(tr("could not read the chats: %v", msg.err), true)
 			return m, nil
@@ -369,18 +386,38 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case maintMsg:
 		return m.onMaint(msg)
 
+	case linkEventMsg:
+		return m.onLinkEvent(msg)
+
+	case linkDoneMsg:
+		return m.onLinkDone(msg)
+
+	case linkViewerDoneMsg:
+		return m.onLinkViewerDone(msg)
+
 	case tea.KeyPressMsg:
 		return m.key(msg)
 
 	case tea.PasteMsg:
+		if m.link != nil {
+			if m.link.phase != linkNumber {
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.link.number, cmd = m.link.number.Update(msg)
+			return m, cmd
+		}
 		return m.toFocused(msg)
 	}
 
 	// Cursor blink and other component messages.
-	var c1, c2 tea.Cmd
+	var c1, c2, c3 tea.Cmd
 	m.input, c1 = m.input.Update(msg)
 	m.filter, c2 = m.filter.Update(msg)
-	return m, tea.Batch(c1, c2)
+	if m.link != nil {
+		m.link.number, c3 = m.link.number.Update(msg)
+	}
+	return m, tea.Batch(c1, c2, c3)
 }
 
 func (m Model) toFocused(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -404,6 +441,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.view != nil {
 		return m.viewKey(k)
+	}
+	if m.link != nil {
+		return m.linkKey(msg)
 	}
 	if m.confirm != nil {
 		return m.confirmKey(k)
@@ -501,6 +541,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.askClearLocal()
 	case "L":
 		return m.askLeaveGroups()
+	case "c":
+		return m.openLink()
 	case "?":
 		return m.openHelp()
 	case "esc":
@@ -666,6 +708,9 @@ func (m Model) render() string {
 	if m.showHelp {
 		return m.renderHelp()
 	}
+	if m.link != nil {
+		return m.renderLink()
+	}
 	left := m.renderList()
 	right := m.renderRight()
 	sep := stSep.Render(strings.TrimSuffix(strings.Repeat("│\n", m.bodyH), "\n"))
@@ -684,10 +729,12 @@ func (m Model) renderHeader() string {
 		right = stErr.Render("wacli: " + oneLine(m.statusErr.Error()))
 	case st == nil:
 		right = stMuted.Render("…")
+	case m.linking: // wa sync waits while wacli auth brings the history
+		right = stOK.Render(tr("✓ linked"))
 	case st.SessionRevoked:
-		right = stErr.Render(tr("session closed from the phone · wacli auth"))
+		right = stErr.Render(tr("session closed from the phone"))
 	case !st.Authenticated:
-		right = stErr.Render(tr("not linked · wacli auth"))
+		right = stErr.Render(tr("not linked · c links it"))
 	case st.SyncRunning():
 		right = stOK.Render(tr("● sync running"))
 	default:
@@ -781,9 +828,12 @@ func (m Model) renderRight() string {
 func (m *Model) renderMessages() {
 	w := max(m.vp.Width(), 10)
 	switch {
-	case m.status != nil && (!m.status.Authenticated || m.status.SessionRevoked) && len(m.chats) == 0:
+	case m.status != nil && m.status.SessionRevoked && len(m.chats) == 0:
+		m.vp.SetContent(stMuted.Render(lipgloss.Wrap(tr(revokedText), w, "")))
+		return
+	case m.status != nil && !m.status.Authenticated && len(m.chats) == 0:
 		m.vp.SetContent(stMuted.Render(lipgloss.Wrap(
-			tr("WhatsApp is not linked.\n\nIn a terminal:\n  wacli auth\n\nthen keep it online with:\n  wa sync"), w, "")))
+			tr("WhatsApp is not linked.\n\nPress c to link this device, with a QR code or with your phone number.\n\nOnce linked, wa sync keeps it online."), w, "")))
 		return
 	case m.selectedJID() == "":
 		m.vp.SetContent("")
@@ -956,6 +1006,8 @@ func (m Model) renderFooter() string {
 	default:
 		if n := len(m.markedChats); n > 0 {
 			line = hints(m.width, more, tr("%d marked", n), tr("D delete"), tr("L leave groups"), tr("a archive"), tr("esc unmark"))
+		} else if st := m.status; st != nil && (!st.Authenticated || st.SessionRevoked) {
+			line = hints(m.width, more, tr("c link this device"), tr("q quit"))
 		} else {
 			line = hints(m.width, more, tr("enter write"), tr("m messages"), tr("/ filter"), tr("space mark"), tr("q quit"))
 		}
@@ -1023,4 +1075,11 @@ func dayLabel(t time.Time) string {
 		return tr("%[1]s, %[3]s %[2]d, %[4]d", lang.Weekday(t.Weekday()), d2, lang.Month(m2), y2)
 	}
 	return tr("%[1]s, %[3]s %[2]d", lang.Weekday(t.Weekday()), d2, lang.Month(m2))
+}
+
+// mirrorExists reports whether wacli has created its local mirror; before
+// the first link there is none.
+func mirrorExists(storeDir string) bool {
+	_, err := os.Stat(filepath.Join(storeDir, "wacli.db"))
+	return !errors.Is(err, fs.ErrNotExist)
 }

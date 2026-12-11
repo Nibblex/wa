@@ -37,18 +37,20 @@ stable.
 
 - **English code.** Identifiers, comments, errors, logs, `wa help`, MCP tool
   descriptions and results are in English.
-- **Translate what people read.** TUI text goes through `tr(...)`, the MCP
-  confirmation dialog through `h.tr(...)`, table entries through
-  `i18n.Mark(...)`. Add every new text to every catalog in `internal/i18n`;
-  `TestEveryMessageIsTranslated` fails otherwise. Keep format verbs; pass
-  confirmation keys as arguments (`yesKey()`, `variantKey()`), never write
-  `y/N` into a message.
+- **Translate what people read.** TUI and `wa auth` text goes through
+  `tr(...)`, the MCP confirmation dialog through `h.tr(...)`, table entries
+  through `i18n.Mark(...)`. Add every new text to every catalog in
+  `internal/i18n`; `TestEveryMessageIsTranslated` fails otherwise. Keep
+  format verbs; pass confirmation keys as arguments (`yesKey()`,
+  `variantKey()`), never write `y/N` into a message.
 - **One WhatsApp session.** Never connect to WhatsApp, never open or write
   `wacli.db`. Only `internal/wacli` runs wacli; reads use `--read-only`.
 - **Store-lock operations** (anything wacli refuses while `sync --follow`
   runs) go through `internal/maint`, which takes a pause lease from `wa sync`
   (`internal/supervise`). Never stop wacli or call an init system from wa:
   wa must keep working under any init, or none.
+- **Linking is for people.** Only `wa auth` and the TUI link a device,
+  through `internal/link`; never expose it, or `wacli auth`, over MCP.
 - **No send without confirmation.** MCP send tools go through the gate in
   `internal/mcpserver/confirm.go`. Never add a send path that bypasses it, and
   keep the HMAC covering every field that changes what is sent.

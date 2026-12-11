@@ -3,7 +3,9 @@
 `wa sync` keeps WhatsApp online for wa. It runs `wacli sync --follow`,
 restarts it when it exits, waits quietly while WhatsApp is not linked, and
 pauses it for a second or two when wa needs wacli's store lock. Any init
-system can run it, and so can a terminal.
+system can run it, and so can a terminal. Start it before linking with
+`wa auth` (or `c` in the TUI): it takes over the session as soon as the phone
+is linked.
 
 It needs to know whose WhatsApp it serves, so run it **as your user with your
 `HOME`**: wacli keeps its store in `~/.local/state/wacli`, and wa finds

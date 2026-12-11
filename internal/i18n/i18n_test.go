@@ -185,9 +185,10 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// translatedPackages show text to people through tr(...), h.tr(...) or
+// translatedPackages show text to people (the TUI, the MCP dialog and wa
+// auth) through tr(...), h.tr(...) or
 // i18n.Mark(...).
-var translatedPackages = []string{"../tui", "../mcpserver"}
+var translatedPackages = []string{"../tui", "../mcpserver", "../../cmd/wa"}
 
 // interfaceMessages finds every literal passed to those calls.
 func interfaceMessages(t *testing.T) map[string]token.Position {

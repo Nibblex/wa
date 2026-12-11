@@ -25,13 +25,14 @@ WhatsApp at all:
 ## Layout
 
 ```text
-cmd/wa/                 entry point: wa [tui], wa mcp, wa status, hidden wa maint
+cmd/wa/                 entry point: wa [tui], wa mcp, wa auth, wa sync, wa status, hidden wa maint
 internal/wacli/         runs wacli and decodes its JSON (the only package that execs wacli)
 internal/tui/           Bubble Tea interface: chat list, history, actions, audio, viewer
 internal/mcpserver/     MCP tools and the confirmation gate
 internal/supervise/     wa sync: runs and restarts wacli sync, serves pause leases
 internal/maint/         runs store-lock operations inside a pause lease
-internal/i18n/          translations of what people read (TUI and MCP dialog)
+internal/link/          links the device with wacli auth inside a pause lease; QR drawing
+internal/i18n/          translations of what people read (TUI, wa auth, MCP dialog)
 contrib/                service files for wa sync: systemd, OpenRC, runit, s6, dinit
 test/inits/             runs wa sync under each init system in containers
 ```
@@ -110,6 +111,41 @@ and `SIGPIPE`, so closing the terminal does not cut the operations short;
 if `wa maint` dies anyway, its lease ends and wacli comes back. Batch actions
 over marked chats or messages share one pause.
 
+## Linking
+
+wacli pairs the device (`wacli auth`); wa only shows what the phone needs and
+coordinates with `wa sync`. Package `internal/link` runs it for `wa auth` and
+for the TUI's `c`:
+
+1. it refuses when WhatsApp is already linked, and when the phone removed
+   the device but wacli still keeps that session (`wacli auth logout` has to
+   clear it first);
+2. it takes a pause lease from `wa sync`, if one runs: while unlinked,
+   `wa sync` holds nothing, but the lease keeps it from starting wacli halfway
+   through, and ending it makes `wa sync` start right away instead of at its
+   next 30-second check;
+3. it refuses if another wacli holds the store lock;
+4. it runs `wacli --json --events auth` (package `internal/wacli`, method
+   `Auth`) and turns its NDJSON events into steps: a QR payload (a new one
+   every 20 s after the first minute), a pairing code, linked, progress;
+5. it ends the lease when wacli exits, which is once the recent history has
+   gone quiet for 30 s.
+
+Cancelling sends wacli `SIGINT`, which it handles to stop cleanly; a device
+already paired stays linked and `wa sync` fetches the rest. wacli runs in its
+own process group with `Pdeathsig`, so it never outlives wa.
+
+The QR code (`rsc.io/qr`, level L: a 277-character payload makes 61 modules)
+is drawn with half blocks in black on white, whatever the terminal theme, so
+modules stay square: about 65×33 characters with its margin. When it does not
+fit, the TUI writes it as a PNG (mode 0600, in `$XDG_RUNTIME_DIR`) and shows
+it through the picture viewer, swapping the file over mpv's IPC socket when a
+new code arrives; images are deleted as soon as they are replaced or linking
+ends. `wa auth` redraws the code in place when it fits.
+
+Linking gives full access to the account, so the MCP server has no way to
+start it.
+
 ## The MCP confirmation gate
 
 Read tools answer directly. `send_message` and `send_file` go through
@@ -143,7 +179,7 @@ TUI stops them on `SIGHUP`/`SIGTERM` and on exit.
 ## Languages
 
 `internal/i18n` translates by English source text (gettext style). The TUI
-calls `tr`, the MCP handler `h.tr`, and tables use `i18n.Mark`. Variants such
+and `wa auth` call `tr`, the MCP handler `h.tr`, and tables use `i18n.Mark`. Variants such
 as `es-AR` inherit from their parent. Text meant for models or scripts is
 never translated. See [docs/translating.md](docs/translating.md).
 
@@ -151,7 +187,8 @@ never translated. See [docs/translating.md](docs/translating.md).
 
 1. wa never connects to WhatsApp and never writes `wacli.db`; all access goes
    through the wacli binary.
-2. Nothing is sent through MCP without an explicit, verified confirmation.
+2. Nothing is sent through MCP without an explicit, verified confirmation,
+   and MCP can never link a device.
 3. A sync pause always ends with wacli started again: it is a lease that
    cannot outlive the process holding it.
 4. No mpv outlives wa.

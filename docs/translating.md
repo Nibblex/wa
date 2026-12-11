@@ -1,7 +1,7 @@
 # Translating wa
 
-wa translates what people read: the terminal interface and the confirmation
-dialog of the MCP server. What models and scripts read stays in English (tool
+wa translates what people read: the terminal interface, `wa auth` and the
+confirmation dialog of the MCP server. What models and scripts read stays in English (tool
 descriptions, tool results, errors, `wa help`).
 
 | Code | Language | Catalog |
