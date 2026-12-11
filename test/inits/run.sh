@@ -8,6 +8,12 @@
 set -eu
 cd "$(dirname "$0")/../.."
 ENGINE=${ENGINE:-$(command -v podman || command -v docker)}
+# /run is a fresh tmpfs at every boot, as on a real machine, so that a
+# restarted container boots like a rebooted computer. podman would mount it
+# by itself for /sbin/init (and only for that); docker never does, so say it
+# for both and turn podman's own handling off.
+RUNFLAGS="--tmpfs /run"
+case $(basename "$ENGINE") in podman) RUNFLAGS="$RUNFLAGS --systemd=false" ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -55,7 +61,7 @@ CMD $cmd
 EOC
 	echo "== $init"
 	"$ENGINE" build -q -f "$work/Containerfile" -t "wa-init-test-$init" "$work" >/dev/null
-	cid=$("$ENGINE" run -d "wa-init-test-$init")
+	cid=$("$ENGINE" run -d $RUNFLAGS "wa-init-test-$init")
 	if "$ENGINE" exec "$cid" /bin/sh /check.sh install "$stop" "$start" &&
 		"$ENGINE" restart -t 5 "$cid" >/dev/null &&
 		"$ENGINE" exec "$cid" /bin/sh /check.sh boot "$stop" "$start"; then :; else
